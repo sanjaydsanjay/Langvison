@@ -8,16 +8,30 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 
 from app.core.config import get_settings
+from app.core.exceptions import ProviderNotConfiguredError
 from app.core.storage import download_file_to_path, upload_file_from_path
-from app.db.models import AudioExport, GeneratedVideo, UploadedVideo, VideoJob
+from app.db.models import (
+    AudioExport,
+    GeneratedVideo,
+    Subtitle,
+    TranslationJob,
+    UploadedVideo,
+    UsageRecord,
+    VideoJob,
+)
 from app.db.session import SyncSessionLocal
+from app.modules.ai_providers.interfaces import (
+    get_asr_provider,
+    get_translation_provider,
+    get_tts_provider,
+)
+from app.modules.ai_providers.pipeline import PipelineJobConfig, run_conditional_ai_pipeline
 from app.modules.media_engine.ffmpeg_builder import (
-    RenderSpec,
     build_audio_extract_command,
-    build_video_render_command,
     parse_ffmpeg_progress_line,
 )
 from app.modules.media_engine.ffprobe import probe_media_file
+from app.modules.subtitles.generator import SubtitleStyle
 from app.workers.celery_app import celery_app
 from app.workers.events import ThrottledJobEventPublisher
 
@@ -74,40 +88,19 @@ def run_video_job_task(self, job_id: str, user_id: str) -> dict:
             publisher.publish("cancelled", {"job_id": job_id, "status": "cancelled"}, force=True)
             return {"status": "cancelled"}
 
-        # Phase 3 AI steps explicitly fail with honest code if worker AI modules aren't wired yet.
-        if job.enable_voice_translation or job.enable_subtitles:
-            job.status = "failed"
-            job.error_code = "PROVIDER_NOT_CONFIGURED"
-            job.error_message = (
-                "AI ASR/MT/TTS/subtitle worker pipeline (Phase 3) is not configured yet. "
-                "Quality conversion and device optimization run immediately in Phase 2."
-            )
-            db.commit()
-            publisher.publish(
-                "failed",
-                {
-                    "job_id": job_id,
-                    "status": "failed",
-                    "error_code": job.error_code,
-                    "error_message": job.error_message,
-                },
-                force=True,
-            )
-            return {"status": "failed", "error_code": job.error_code}
-
         video = db.execute(
             select(UploadedVideo).where(
                 UploadedVideo.id == job.uploaded_video_id, UploadedVideo.user_id == UUID(user_id)
             )
         ).scalar_one()
 
-        job.status = "rendering"
+        job.status = "probing"
         job.started_at = datetime.now(UTC)
-        job.current_stage_message = "Running conditional FFmpeg render"
+        job.current_stage_message = "Preparing conditional pipeline"
         db.commit()
         publisher.publish(
             "progress",
-            {"job_id": job_id, "status": "rendering", "progress_percent": 0.0},
+            {"job_id": job_id, "status": "probing", "progress_percent": 0.0},
             force=True,
         )
 
@@ -116,13 +109,87 @@ def run_video_job_task(self, job_id: str, user_id: str) -> dict:
             local_in = os.path.join(tmpdir, "input.mp4")
             local_out = os.path.join(tmpdir, "output.mp4")
             try:
+                asr_provider = None
+                mt_provider = None
+                tts_provider = None
+                if job.enable_voice_translation or job.enable_subtitles:
+                    asr_provider = get_asr_provider()
+                    if job.enable_voice_translation:
+                        mt_provider = get_translation_provider()
+                        tts_provider = get_tts_provider()
+                    elif job.enable_subtitles and job.target_subtitle_lang:
+                        mt_provider = get_translation_provider()
+
                 download_file_to_path(video.storage_key, local_in)
                 probe_in = probe_media_file(local_in)
 
-                built = build_video_render_command(
-                    RenderSpec(
+                def _run_cmd(cmd: list[str]) -> None:
+                    if "-progress" in cmd:
+                        proc = subprocess.Popen(
+                            cmd,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE,
+                            text=True,
+                            shell=False,
+                        )
+                        assert proc.stdout is not None
+                        for line in proc.stdout:
+                            pct = parse_ffmpeg_progress_line(line.strip(), probe_in.duration_sec)
+                            if pct is not None:
+                                mapped = round(90.0 + (pct * 0.09), 2)
+                                publisher.publish(
+                                    "progress",
+                                    {
+                                        "job_id": job_id,
+                                        "status": "rendering",
+                                        "progress_percent": mapped,
+                                        "stage_message": f"FFmpeg rendering ({pct:.1f}%)",
+                                    },
+                                )
+                        stderr_out = proc.stderr.read() if proc.stderr else ""
+                        ret = proc.wait()
+                        if ret != 0:
+                            raise RuntimeError(f"FFmpeg exited {ret}: {stderr_out[-400:]}")
+                    else:
+                        subprocess.run(cmd, check=True, shell=False, capture_output=True)
+
+                def _on_progress(stage: str, pct: float, msg: str) -> None:
+                    if stage != "completed":
+                        job.status = stage
+                        job.progress_percent = Decimal(str(pct))
+                        job.current_stage_message = msg
+                        db.commit()
+                    publisher.publish(
+                        "progress",
+                        {
+                            "job_id": job_id,
+                            "status": stage,
+                            "progress_percent": pct,
+                            "stage_message": msg,
+                        },
+                        force=True,
+                    )
+
+                style_raw = job.subtitle_style_json or {}
+                sub_style = SubtitleStyle(
+                    font_family=str(style_raw.get("font_family", "Noto Sans Kannada")),
+                    font_size=int(style_raw.get("font_size", 24)),
+                    text_color_hex=str(style_raw.get("text_color", "#FFFFFF")),
+                    bg_opacity=float(style_raw.get("bg_opacity", 0.55)),
+                    position=str(style_raw.get("position", "bottom")),
+                )
+
+                result = run_conditional_ai_pipeline(
+                    cfg=PipelineJobConfig(
                         input_video_path=local_in,
                         output_video_path=local_out,
+                        work_dir=tmpdir,
+                        enable_voice_translation=job.enable_voice_translation,
+                        target_voice_lang=job.target_voice_lang,
+                        enable_subtitles=job.enable_subtitles,
+                        target_subtitle_lang=job.target_subtitle_lang,
+                        subtitle_mode=job.subtitle_mode or "soft",
+                        subtitle_style=sub_style,
                         target_quality=job.target_quality
                         if job.enable_quality_conversion
                         else None,
@@ -130,38 +197,95 @@ def run_video_job_task(self, job_id: str, user_id: str) -> dict:
                         custom_width=job.target_width,
                         custom_height=job.target_height,
                         fit_mode=job.fit_mode or "fit",
-                    )
+                    ),
+                    command_runner=_run_cmd,
+                    asr_provider=asr_provider,
+                    translation_provider=mt_provider,
+                    tts_provider=tts_provider,
+                    duration_probe_fn=lambda p: probe_media_file(p).duration_sec,
+                    on_progress=_on_progress,
                 )
-
-                proc = subprocess.Popen(
-                    built.args,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    shell=False,
-                )
-                assert proc.stdout is not None
-                for line in proc.stdout:
-                    pct = parse_ffmpeg_progress_line(line.strip(), probe_in.duration_sec)
-                    if pct is not None:
-                        publisher.publish(
-                            "progress",
-                            {
-                                "job_id": job_id,
-                                "status": "rendering",
-                                "progress_percent": pct,
-                                "stage_message": f"FFmpeg rendering ({pct:.1f}%)",
-                            },
-                        )
-                stderr_out = proc.stderr.read() if proc.stderr else ""
-                ret = proc.wait()
-                if ret != 0:
-                    raise RuntimeError(f"FFmpeg exited {ret}: {stderr_out[-400:]}")
 
                 probe_out = probe_media_file(local_out)
                 gen_id = uuid4()
                 out_key = f"outputs/{user_id}/{job_id}/video_{gen_id}.mp4"
                 upload_file_from_path(local_out, out_key, "video/mp4")
+
+                sub_ids: list[str] = []
+                for fmt, local_sub in result.subtitle_paths.items():
+                    sub_id = uuid4()
+                    lang = job.target_subtitle_lang or result.detected_language
+                    sub_key = f"outputs/{user_id}/{job_id}/subtitles_{sub_id}_{lang}.{fmt}"
+                    mime = "text/vtt" if fmt == "vtt" else "text/plain"
+                    upload_file_from_path(local_sub, sub_key, mime)
+                    db.add(
+                        Subtitle(
+                            id=sub_id,
+                            user_id=UUID(user_id),
+                            video_job_id=job.id,
+                            lang_code=lang if lang != "und" else "en",
+                            format=fmt,
+                            is_original_lang=(lang == result.detected_language),
+                            embed_mode="export_only"
+                            if job.subtitle_mode == "none"
+                            else ("hardcoded" if fmt == "ass" else "soft"),
+                            storage_bucket=settings.s3_bucket,
+                            storage_key=sub_key,
+                            file_size_bytes=os.path.getsize(local_sub),
+                            cue_count=result.segment_count,
+                        )
+                    )
+                    sub_ids.append(str(sub_id))
+
+                if result.asr_run_count > 0:
+                    db.add(
+                        TranslationJob(
+                            user_id=UUID(user_id),
+                            video_job_id=job.id,
+                            purpose="shared_asr",
+                            source_lang_code=result.detected_language
+                            if result.detected_language != "und"
+                            else None,
+                            target_lang_code=job.target_voice_lang or job.target_subtitle_lang,
+                            asr_provider=settings.asr_provider,
+                            alignment_mode=result.alignment_mode,
+                            translation_provider=settings.translation_provider
+                            if mt_provider
+                            else None,
+                            tts_provider=settings.tts_provider if tts_provider else None,
+                            segment_count=result.segment_count,
+                            warnings_json=result.warnings,
+                            status="completed",
+                        )
+                    )
+
+                now = datetime.now(UTC)
+                p_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+                p_end = p_start + timedelta(days=30)
+                db.add(
+                    UsageRecord(
+                        user_id=UUID(user_id),
+                        video_job_id=job.id,
+                        metric_type="job_count",
+                        quantity=Decimal("1"),
+                        unit="job",
+                        period_start=p_start,
+                        period_end=p_end,
+                        status="committed",
+                    )
+                )
+                db.add(
+                    UsageRecord(
+                        user_id=UUID(user_id),
+                        video_job_id=job.id,
+                        metric_type="processing_minutes",
+                        quantity=Decimal(str(round(probe_in.duration_sec / 60.0, 4))),
+                        unit="minute",
+                        period_start=p_start,
+                        period_end=p_end,
+                        status="committed",
+                    )
+                )
 
                 gen = GeneratedVideo(
                     id=gen_id,
@@ -178,14 +302,17 @@ def run_video_job_task(self, job_id: str, user_id: str) -> dict:
                     fps=Decimal(str(probe_out.fps)) if probe_out.fps else None,
                     video_codec=probe_out.video_codec or "h264",
                     audio_codec=probe_out.audio_codec,
-                    video_was_copied=built.video_copied,
-                    audio_was_copied=built.audio_copied,
+                    has_soft_subtitles=result.render_command.has_soft_subtitles,
+                    has_hard_subtitles=result.render_command.has_hard_subtitles,
+                    video_was_copied=result.render_command.video_copied,
+                    audio_was_copied=result.render_command.audio_copied,
+                    voice_lang_code=job.target_voice_lang,
                 )
                 db.add(gen)
                 job.status = "completed"
                 job.progress_percent = Decimal("100.00")
                 job.current_stage_message = "Completed"
-                job.completed_at = datetime.now(UTC)
+                job.completed_at = now
                 db.commit()
                 publisher.publish(
                     "completed",
@@ -194,10 +321,32 @@ def run_video_job_task(self, job_id: str, user_id: str) -> dict:
                         "status": "completed",
                         "progress_percent": 100.0,
                         "generated_video_id": str(gen_id),
+                        "subtitle_ids": sub_ids,
+                        "warnings": result.warnings,
                     },
                     force=True,
                 )
-                return {"status": "completed", "generated_video_id": str(gen_id)}
+                return {
+                    "status": "completed",
+                    "generated_video_id": str(gen_id),
+                    "subtitle_ids": sub_ids,
+                }
+            except ProviderNotConfiguredError as exc:
+                job.status = "failed"
+                job.error_code = exc.code
+                job.error_message = exc.message
+                db.commit()
+                publisher.publish(
+                    "failed",
+                    {
+                        "job_id": job_id,
+                        "status": "failed",
+                        "error_code": exc.code,
+                        "error_message": exc.message,
+                    },
+                    force=True,
+                )
+                return {"status": "failed", "error_code": exc.code}
             except Exception as exc:
                 job.status = "failed"
                 job.error_code = "RENDER_FAILED"

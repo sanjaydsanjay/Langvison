@@ -123,5 +123,22 @@ Completed the next vertical slice across both Android Kotlin and Python backend:
   - `python -m compileall -q app tests ../infra/scripts` → **PASSED (`COMPILEALL_OK`)**
   - `python -m unittest discover -s tests/unit -v` → **32 discovered: 29 PASS locally, 3 skipped locally (CI deps), 0 FAIL**.
 
+- **Verified Green CI Run (`0a1f7c3`):** `51346123584` — Backend (`completed / success`), Secret Hygiene (`completed / success`), Android (`testDebugUnitTest assembleDebug` + APK upload `success`).
+
+### 2026-12-23 — Supabase Auth Client, Token Refresh & Live Celery-to-AI Orchestrator Wiring
+- **Android Auth & Session Hardening (`android/`):**
+  - Added empty public `SUPABASE_URL` & `SUPABASE_ANON_KEY` `BuildConfig` fields (zero private secrets!) to `android/app/build.gradle.kts`.
+  - `core/network/SupabaseAuthClient.kt` — OkHttp/Kotlinx REST client (`signIn`, `signUp`, synchronous `refreshTokenBlocking`), returning explicit `AppError.ProviderNotConfigured` when unconfigured.
+  - `core/network/TokenAuthenticator.kt` — upgraded to perform real single-flight refresh via `SupabaseAuthClient.refreshTokenBlocking(...)`, clearing stale JWTs cleanly on failure.
+  - `feature/auth/AuthViewModel.kt` — `@HiltViewModel` coordinating `SupabaseAuthClient` + `AuthSessionManager`.
+  - `android/app/src/test/java/com/linguavision/ai/SupabaseAuthParserTest.kt` — JSON response & error parsing unit tests.
+- **Backend Celery Worker Live Pipeline (`backend/app/workers/tasks.py`):**
+  - Rewired `run_video_job_task` directly to `run_conditional_ai_pipeline(...)`, passing real `get_asr_provider` / `get_translation_provider` / `get_tts_provider` (catching `ProviderNotConfiguredError` honestly!), `subprocess.Popen` `-progress` pipe (mapped `90%–99%`), and `probe_media_file`.
+  - Uploads generated `SRT`/`VTT`/`ASS` subtitles to private S3/MinIO and persists `Subtitle`, `TranslationJob`, `GeneratedVideo`, and `UsageRecord` (`job_count` + `processing_minutes`) rows in PostgreSQL.
+- **Verification Executed Locally:**
+  - `ruff format --check` / `ruff check` → **44 files clean, All checks passed!**
+  - `python -m compileall -q` → **`COMPILEALL_OK`**
+  - `unittest` → **32 discovered: 29 PASS locally, 3 skipped locally (CI deps), 0 FAIL**.
+
 ## Next Step
-- Verify the new GitHub Actions CI run passes all 3 jobs (including `DtoMappersTest`, Media3 ExoPlayer compile, and live `test_security_guards.py`), then connect live Supabase Auth + Docker Compose stack to run real upload → FFmpeg → WebSocket → ExoPlayer end-to-end.
+- Confirm GitHub Actions CI passes all 3 jobs for this commit, then deploy/run live **Supabase project + Docker Compose** (`infra/docker-compose.yml` + `alembic upgrade head`) to test a real video upload → FFmpeg/AI → WebSocket → Media3 `ExoPlayer` run on an Android emulator or device.

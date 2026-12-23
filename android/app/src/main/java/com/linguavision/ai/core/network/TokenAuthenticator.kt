@@ -9,14 +9,14 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Single-flight 401 token refresh hook.
- * Clears expired JWTs cleanly when no refresh endpoint/token is configured so
+ * Single-flight 401 token refresh using SupabaseAuthClient.refreshTokenBlocking().
+ * Clears expired JWTs cleanly if refresh fails or Supabase is unconfigured so
  * the app redirects deterministically to LoginScreen without looping.
- * Wire Supabase /auth/v1/token?grant_type=refresh_token here when deploying live Auth.
  */
 @Singleton
 class TokenAuthenticator @Inject constructor(
-    private val tokenStore: SecureTokenStore
+    private val tokenStore: SecureTokenStore,
+    private val supabaseAuthClient: SupabaseAuthClient
 ) : Authenticator {
 
     private val lock = Any()
@@ -35,7 +35,16 @@ class TokenAuthenticator @Inject constructor(
                     .header("Authorization", "Bearer $currentToken")
                     .build()
             }
-            // No live refresh client wired yet — clear stale credentials rather than retrying forever.
+
+            val refreshToken = tokenStore.getRefreshToken()
+            val refreshed = refreshToken?.let { supabaseAuthClient.refreshTokenBlocking(it) }
+            if (refreshed != null) {
+                tokenStore.saveTokens(refreshed.accessToken, refreshed.refreshToken)
+                return response.request.newBuilder()
+                    .header("Authorization", "Bearer ${refreshed.accessToken}")
+                    .build()
+            }
+
             tokenStore.clear()
             return null
         }
