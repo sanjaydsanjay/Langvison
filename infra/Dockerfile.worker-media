@@ -1,0 +1,27 @@
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+# Install FFmpeg (with libass/HarfBuzz/FriBidi) + Noto Indic fonts so burned-in
+# Kannada/Hindi/Tamil/Telugu/Malayalam/Bengali subtitles shape properly without tofu boxes!
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ffmpeg \
+    libsndfile1 \
+    fontconfig \
+    fonts-noto-core \
+    fonts-noto-cjk \
+    && fc-cache -fv \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY backend/requirements-api.txt backend/requirements-media.txt /app/
+RUN pip install --no-cache-dir -r /app/requirements-media.txt
+
+COPY backend/ /app/
+
+RUN useradd -m appuser && chown -R appuser:appuser /app
+USER appuser
+
+CMD ["celery", "-A", "app.workers.celery_app", "worker", "-Q", "media_cpu,priority", "--loglevel=info", "--concurrency=2"]

@@ -1,0 +1,100 @@
+# MEMORY.md — LinguaVision AI Project Log
+
+> **Rule:** Update this file whenever a milestone, feature, architectural decision, or notable piece of work is completed.
+
+## Project Summary
+- **Project Name:** LinguaVision AI
+- **Type:** 100% Native **Android Kotlin** mobile app (`com.linguavision.ai`) + separate Python **FastAPI / Celery / AI** backend
+- **Core Objective:** Multilingual video translation/dubbing (e.g., Hindi → Kannada), independent subtitle generation/translation, video quality conversion (`360p–2160p`), device optimization, audio extraction, and authorized social media video downloading — with backend-configurable Free/Premium plans.
+- **Current Phase:** Phase 0 (Documentation complete; ready for Phase 1 approval)
+
+## Key Technical & License Decisions
+- **Android Client:** Kotlin 2.x, Gradle Kotlin DSL, Jetpack Compose, Material 3 (Dark Navy + Purple/Cyan gradient), Navigation Compose (type-safe `@Serializable` routes for all 21 screens), ViewModel + `StateFlow`, Coroutines, Hilt, Retrofit/OkHttp + Kotlinx Serialization, Room, DataStore, Keystore-encrypted token store, WorkManager, Media3 ExoPlayer & Transformer, Coil.
+- **Backend:** Python 3.11+, FastAPI, Pydantic v2, SQLAlchemy 2.0 (async), Alembic, PostgreSQL 16 (Supabase + RLS), Redis, Celery (`media_cpu`, `ai_gpu`, `priority`, `downloads`), WebSockets (first-frame JWT auth + Redis Pub/Sub), Docker, S3/MinIO private storage.
+- **AI / NLP Commercial-Safe Defaults:**
+  - ASR: `faster-whisper` (MIT)
+  - Alignment (optional): `WhisperX` (BSD-2-Clause) — note: **no built-in default Kannada align model**; explicit HF `wav2vec2` checkpoint required via `languages.align_model_id` or fallback to segment timestamps
+  - NLP: `spaCy` (MIT, Latin/English; blank-only `kn` tokenizer) + `indic-nlp-library` / `IndicTransToolkit` (MIT) for Indic languages
+  - Translation: `IndicTrans2` (MIT) for EN↔Indic & Indic↔Indic (including Hindi↔Kannada)
+  - TTS: `Indic Parler-TTS` (Apache 2.0) + pluggable Cloud TTS adapter
+  - Optional: `pyannote.audio` (MIT code, gated HF weights, requires `HF_TOKEN`), `Demucs` (MIT code, audit pretrained MUSDB18 weight terms)
+- **Non-Commercial / Incompatible Models Flagged (Disabled by Default):**
+  - `NLLB-200` weights & `SeamlessM4T v2`: **CC-BY-NC 4.0** (non-commercial)
+  - `XTTS-v2`: **CPML** (non-commercial) and **does NOT natively support Kannada**
+  - `Piper TTS`: GPL-3.0-or-later engine; community Kannada voices inherit Lessac/Blizzard-2013 research terms (non-commercial)
+- **Media Rendering Gotcha:** `Dockerfile.worker-media` must include `libass` + HarfBuzz + FriBidi + `Noto Sans Kannada` / Indic fonts so burned-in subtitles render cleanly without missing glyphs.
+- **Honesty & Compliance:** Zero fake AI outputs or fake progress; SSRF defense; `shell=False` FFmpeg calls; authorized URLs/official APIs only for Social Media Downloader; no client-side provider secrets.
+
+## Work Log
+
+### 2026-12-23 — Phase 0 Documentation Completed
+Created `MEMORY.md` and all 10 detailed specification documents under `docs/`:
+1. `docs/PRD.md` — Product vision, personas, configurable Free/Premium tiers, FRs for 4 independent optional features + combined 10-step workflow + Social Downloader + Audio Extraction + Coming Soon modules, 21-screen inventory, UI/UX tokens, NFRs, risks.
+2. `docs/TRD.md` — Engineering mandates, 10-stage AI/NLP pipeline spec, known model caveats, FFmpeg/filter specs, Android Kotlin architecture & streaming specs, security controls, testing & deployment specs.
+3. `docs/SYSTEM_ARCHITECTURE.md` — Full Mermaid architecture, Kotlin layering, FastAPI module boundaries, upload/DAG/WebSocket sequence diagrams, job state machine, worker pools, storage layout, trust zones.
+4. `docs/TECH_STACK.md` — Complete Android Kotlin, Python backend, media/subtitle stack, AI/NLP license & commercial-use audit matrix, NLP toolkit breakdown, hardware profiles.
+5. `docs/DATABASE_DESIGN.md` — ER diagram, full PostgreSQL DDL for 12 required core tables (`profiles`, `subscriptions`, `projects`, `uploaded_videos`, `video_jobs`, `translation_jobs`, `languages`, `subtitles`, `generated_videos`, `audio_exports`, `download_jobs`, `usage_records`) + `plan_configs`, constraints, indexes, RLS policies, Alembic migration plan.
+6. `docs/API_DOCUMENTATION.md` — REST `/api/v1` endpoint contracts, error envelope & codes, request/response JSON examples, first-frame JWT WebSocket protocol, rate limits.
+7. `docs/PROJECT_STRUCTURE.md` — Complete monorepo tree (`infra/`, `backend/`, `android/app/src/main/java/com/linguavision/ai/...`).
+8. `docs/NAVIGATION.md` — Full Compose Navigation graph Mermaid diagram, bottom nav rules, type-safe `@Serializable` `Routes.kt`, 21-screen matrix, deep links, auth-expiry & back-stack handling.
+9. `docs/IMPLEMENTATION_PLAN.md` — Phase 0–4 roadmap + future backlog, 9-step per-feature implementation loop, exit gates, dependency checkpoints.
+10. `docs/DEVELOPMENT_TASKS.md` — Phase-wise actionable checklist (`T0.1`–`T4.5` + `TF.1`–`TF.4`) with explicit dependencies.
+
+### 2026-12-23 — Frontend-First Android Kotlin App Scaffolded (All 21 Screens)
+Per user direction ("frontend first, then backend"), scaffolded the **100% native Android Kotlin** project under `android/` (`com.linguavision.ai`, AGP `8.7.3`, Kotlin `2.0.21`, KSP `2.0.21-1.0.28`, Hilt `2.52`, Compose BOM `2024.12.01`, Navigation Compose `2.8.5`, Media3 `1.5.1`) plus root `.gitignore`, `.env.example`, and `README.md`:
+- **Design System:** Dark Navy (`#0A0F1E`/`#11182C`) + Purple (`#7C3AED`) → Cyan (`#06B6D4`) Material 3 theme + reusable components (`GradientPrimaryButton`, `GlassCard`, `PreviewModeBanner`, `UpscaleDisclaimerBanner`, `FeatureToggleCard`, `StageStepper`, `QuotaRing`, `PremiumLockChip`, `TopBarWithBack`).
+- **Domain & Preview Layer:** Complete models, `EstimateUpscaleUseCase`, `ValidateJobDraftUseCase`, `BuildPlannedStagesUseCase`, `PreviewCatalog` (honest **UI Preview Mode** data — zero fake AI results/progress), `PreviewJobStore`, and `WorkflowUseCasesTest.kt`.
+- **Navigation & All 21 Screens:** Type-safe `@Serializable` `Routes.kt`, `AppNavHost.kt` (using `hasRoute`), `LinguaBottomBar`, shared `WorkflowViewModel` scoped to `WorkflowGraph`:
+  - Screens 1–4: Splash, Onboarding, Login, Signup (`EntryScreens.kt`)
+  - Screen 5: Home Dashboard (`HomeDashboardScreen.kt`)
+  - Screens 6–8: Video Upload (real OpenDocument picker), URL Input, searchable Language Selection w/ Indic scripts (`WorkflowInputScreens.kt`)
+  - Screens 9–12: Translation Settings, Video Quality (`360p–2160p` + live upscaling disclaimer), Device Optimization (live Fit/Crop frame preview), Subtitle Customization (independent of voice + live Kannada subtitle canvas preview + planned pipeline summary) (`WorkflowSettingsScreens.kt`)
+  - Screens 13–14: Processing Status (honest 0% waiting backend) & Video Preview (Media3 ExoPlayer host) (`JobScreens.kt`)
+  - Screens 15–16: Downloads & Project History (`HistoryAndDownloadsScreens.kt`)
+  - Screens 17–18: Audio Extraction & Authorized Social Media Downloader (`UtilityToolsScreens.kt`)
+  - Screens 19–21: Premium Subscription (backend-configurable limits, no invented pricing), User Profile, Coming Soon Feature Detail (`ProfileAndSubscriptionScreens.kt`)
+- **Build Verification Note:** Checked local environment — `java`, `JAVA_HOME`, `ANDROID_HOME`, and Android Studio are **not installed yet** on this machine, so `./gradlew assembleDebug` / unit tests could **not** be executed locally. Ready to open directly in Android Studio once installed.
+
+### 2026-12-23 — Android Phase 2 Networking/Storage/Workers + Backend Downloads & Phase 3 Core Modules Built
+Completed the next vertical slice across both Android Kotlin and Python backend:
+- **Android Kotlin Core Infrastructure (`android/app/src/main/java/com/linguavision/ai/core/`):**
+  - Enabled Retrofit `2.11.0` + `converter-kotlinx-serialization`, OkHttp `4.12.0`, Room `2.6.1` (KSP), DataStore `1.1.1`, WorkManager `2.10.0`, and Media3 Transformer `1.5.1` in `libs.versions.toml` & `app/build.gradle.kts`.
+  - `common/AppResult.kt` — typed `AppResult` & API error code mapper (`Unauthorized`, `Forbidden`, `QuotaExceeded`, `ProviderNotConfigured`, `UrlRejected`, `Validation`, `Server`).
+  - `security/SecureTokenStore.kt` — Android Keystore **AES-256-GCM** encrypted JWT token store (zero plaintext tokens).
+  - `network/` — `dto/ApiDtos.kt` (Kotlinx `@Serializable` DTOs matching `API_DOCUMENTATION.md`), `ApiService.kt`, `AuthInterceptor.kt`, `JobWebSocketClient.kt` (first-frame JWT auth over WSS), `StreamingUploadRequestBody.kt` (64 KB chunked streaming from `ContentResolver`).
+  - `database/AppDatabase.kt` (Room entities/DAOs for `cached_languages` & `cached_downloads`), `datastore/UserPrefsDataStore.kt`, `di/AppModules.kt` (`NetworkModule` + `DatabaseModule`).
+  - `workers/MediaTransferWorkers.kt` — `VideoUploadWorker` (streaming presigned PUT) & `MediaDownloadWorker` (scoped `MediaStore` Videos / Music / Downloads for SRT/VTT).
+- **Backend Complete `downloads/` Module (`T2.8`):**
+  - Expanded `backend/app/modules/downloads/router.py` with `POST /downloads`, `GET /downloads`, `GET /downloads/{id}`, `POST /downloads/{id}/promote-to-upload`, and `DELETE /downloads/{id}` (authorized sources only).
+  - Added `download_authorized_media_task` to `backend/app/workers/tasks.py` and routed to `downloads` queue in `celery_app.py`.
+- **Backend Phase 3 Core Modules:**
+  - `subtitles/generator.py` — pure-Python UTF-8 Indic-safe `SRT`, `VTT`, and styled `ASS` generator (Kannada/Indic font support, gap sanitization ≥ 40 ms, top/center/bottom alignment, hex→ASS color conversion).
+  - `translation/nlp_preprocess.py` — NFKC cleaning, music-marker removal, danda pause spacing, Whisper hallucination-loop deduplication, dubbing length risk check.
+  - `tts/sync_mixer.py` — clamped pitch-preserving `atempo` factor (`[1.0, 1.30]`), multi-stage FFmpeg `atempo` chain helper, shell-safe ducking mix builder.
+  - `ai_providers/adapters.py` — lazy-loading `FasterWhisperAdapter` (MIT), `IndicTrans2Adapter` (MIT), and `IndicParlerTTSAdapter` (Apache 2.0) raising explicit `ProviderNotConfiguredError` when ML deps/weights are absent.
+- **Verification Executed Locally (`Python 3.14.11`):**
+  - `python -m compileall -q backend infra/scripts` → **PASSED (`COMPILEALL_OK`)**
+  - `python -m unittest discover -s backend/tests/unit -v` → **22/22 PASSED in 0.008s** (12 core + 10 Phase 3 tests: SRT/VTT/ASS Kannada output, NLP dedup/danda, `atempo` clamping/chaining, ducking mix command).
+  - **Still pending local toolchains:** Android Studio/JDK Gradle sync & build, Docker Compose runtime, live PostgreSQL/Alembic migration run, real FFmpeg/GPU inference.
+
+### 2026-12-23 — GitHub Actions CI & Android Repository Layer Built
+- **GitHub Actions CI (`.github/workflows/ci.yml`):** 3 parallel jobs on `push`/`pull_request` (`main`, `master`, `develop`):
+  1. `backend-checks` (Python 3.11, `pip install`, `ruff check`, `compileall`, `unittest`, FastAPI import check)
+  2. `android-build-test` (JDK 17 Temurin, `gradle/actions/setup-gradle@v4` with Gradle `8.10.2` until `./gradlew` wrapper is committed from Android Studio, `testDebugUnitTest assembleDebug`, debug APK artifact upload)
+  3. `security-hygiene` (blocks committed `.env`/`.keystore`/`.jks`/`google-services.json` and scans `android/` for backend/AI secret names)
+- **Android Repository & Auth Hardening:**
+  - `data/mapper/DtoMappers.kt` (maps DTOs & Room entities cleanly to domain models)
+  - `data/repository/LinguaVisionRepository.kt` (unified Retrofit + Room + `JobWebSocketClient` with typed `ErrorEnvelopeDto` → `AppError` mapping, zero silent fake fallbacks)
+  - `core/network/TokenAuthenticator.kt` (single-flight 401 refresh hook, clears expired tokens cleanly; wired into `NetworkModule`)
+- **Verification Executed Locally:**
+  - `.github/workflows/ci.yml` verified present & structure-checked (`CI_STRUCTURE_OK`, 3239 bytes; PyYAML not installed locally).
+  - `android/` secret scan returned **0 matches**.
+  - `backend/tests/unit` → **22/22 PASSED in 0.013s**.
+  - Confirmed `.git` does not exist yet — run `git init`, commit, and push to a GitHub remote to activate GitHub Actions.
+
+- **GitHub Remote:** `https://github.com/sanjaydsanjay/Langvison.git` (recorded; local push pending **Git for Windows** install because `git`, `gh`, and GitHub Desktop are not installed on this machine yet).
+
+## Next Step
+1. Install **Git for Windows** (or GitHub Desktop), then push this workspace to `https://github.com/sanjaydsanjay/Langvison.git` (`main` branch) to trigger **GitHub Actions CI** (Android Kotlin APK compile + backend Ruff/tests).
+2. Inspect the first CI run output and fix any Kotlin/Gradle/Ruff items immediately.
+3. Open `android/` in Android Studio + run `infra/docker-compose.yml` to test live upload → FFmpeg → WebSocket → ExoPlayer end-to-end.

@@ -1,0 +1,29 @@
+services:
+  worker-ai:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.worker-ai
+    env_file:
+      - ../.env.example
+    environment:
+      DATABASE_SYNC_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/linguavision
+      REDIS_URL: redis://redis:6379/0
+      S3_ENDPOINT_URL: http://minio:9000
+      HF_HOME: /hf_cache
+    volumes:
+      - hf_cache:/hf_cache
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  hf_cache:

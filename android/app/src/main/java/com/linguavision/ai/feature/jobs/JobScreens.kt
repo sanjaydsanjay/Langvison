@@ -1,0 +1,231 @@
+package com.linguavision.ai.feature.jobs
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.HourglassEmpty
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import com.linguavision.ai.core.designsystem.components.GlassCard
+import com.linguavision.ai.core.designsystem.components.GradientPrimaryButton
+import com.linguavision.ai.core.designsystem.components.PreviewModeBanner
+import com.linguavision.ai.core.designsystem.components.SecondaryOutlineButton
+import com.linguavision.ai.core.designsystem.components.StatusPill
+import com.linguavision.ai.core.designsystem.components.TopBarWithBack
+import com.linguavision.ai.core.designsystem.theme.AccentCyan
+import com.linguavision.ai.core.designsystem.theme.AccentCyanBright
+import com.linguavision.ai.core.designsystem.theme.NavyGlowBackground
+import com.linguavision.ai.core.designsystem.theme.NavySurfaceBorder
+import com.linguavision.ai.core.designsystem.theme.StatusWarning
+import com.linguavision.ai.core.designsystem.theme.TextPrimary
+import com.linguavision.ai.domain.model.JobSummaryItem
+
+// Screen 13: Processing Status (Honest — ZERO fake progress!)
+@Composable
+fun ProcessingStatusScreen(
+    jobId: String,
+    previewJob: JobSummaryItem?,
+    plannedStages: List<String>,
+    onOpenPreviewScreen: () -> Unit,
+    onBackHome: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(NavyGlowBackground)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        TopBarWithBack(
+            title = "Processing Status",
+            subtitle = "Job ID: $jobId",
+            onBack = onBackHome
+        )
+
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                PreviewModeBanner(
+                    "Honest Status: FastAPI/Celery/AI workers (Phases 2 & 3) are not connected yet, " +
+                        "so progress stays at 0% instead of simulating fake AI processing."
+                )
+            }
+            item {
+                GlassCard(selected = true) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(previewJob?.title ?: "Configured Video Job", style = MaterialTheme.typography.titleLarge)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Real-time WebSocket progress will stream here once connected.",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                        StatusPill("Waiting Backend", color = StatusWarning)
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    LinearProgressIndicator(
+                        progress = { 0f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(999.dp)),
+                        color = AccentCyan,
+                        trackColor = NavySurfaceBorder
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text("0% — Awaiting real worker connection", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            item {
+                GlassCard {
+                    Text("Conditional Pipeline Stages Ready to Run", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(10.dp))
+                    val stages = if (plannedStages.isNotEmpty()) plannedStages else listOf(
+                        "FFprobe metadata check",
+                        "FFmpeg conditional processing",
+                        "Signed URL output upload"
+                    )
+                    stages.forEach { stage ->
+                        Row(
+                            modifier = Modifier.padding(vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.HourglassEmpty, null, tint = AccentCyanBright, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text(stage, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        }
+                    }
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            GradientPrimaryButton(
+                text = "Inspect Video Preview Layout",
+                onClick = onOpenPreviewScreen,
+                modifier = Modifier.fillMaxWidth()
+            )
+            SecondaryOutlineButton(
+                text = "Return to Home",
+                onClick = onBackHome,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+// Screen 14: Video Preview (Media3 ExoPlayer host wired in Phase 2)
+@Composable
+fun VideoPreviewScreen(
+    jobId: String,
+    onBack: () -> Unit,
+    onOpenDownloads: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(NavyGlowBackground)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        TopBarWithBack(
+            title = "Video Preview",
+            subtitle = "Media3 ExoPlayer · Job $jobId",
+            onBack = onBack
+        )
+
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xFF050811))
+                        .border(1.dp, NavySurfaceBorder, RoundedCornerShape(20.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Rounded.PlayArrow, null, tint = AccentCyanBright, modifier = Modifier.size(56.dp))
+                        Spacer(Modifier.height(6.dp))
+                        Text("Media3 ExoPlayer Surface", style = MaterialTheme.typography.titleMedium)
+                        Text("Streams signed output URL once backend renders video", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+            item {
+                PreviewModeBanner("UI Preview Mode — No generated video URL exists yet. Audio track & subtitle switchers activate automatically when playing real outputs.")
+            }
+            item {
+                GlassCard {
+                    Text("Track Controls (Ready for Phase 2/3)", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        StatusPill("Audio: Original / Translated", color = AccentCyan)
+                        StatusPill("Subs: Off / SRT / VTT", color = AccentCyanBright)
+                    }
+                }
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GradientPrimaryButton(
+                        text = "Downloads",
+                        leadingIcon = Icons.Rounded.Download,
+                        onClick = onOpenDownloads,
+                        modifier = Modifier.weight(1f)
+                    )
+                    GlassCard(onClick = {}, contentPadding = 15.dp) {
+                        Icon(Icons.Rounded.Subtitles, contentDescription = "Subtitles", tint = AccentCyanBright)
+                    }
+                    GlassCard(onClick = {}, contentPadding = 15.dp) {
+                        Icon(Icons.Rounded.Share, contentDescription = "Share", tint = AccentCyanBright)
+                    }
+                }
+            }
+        }
+    }
+}

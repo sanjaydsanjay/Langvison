@@ -1,0 +1,14 @@
+# Heavy GPU AI worker requirements (install on CUDA worker image only)
+-r requirements-media.txt
+faster-whisper>=1.1.0
+# Optional word alignment (requires explicit HF wav2vec2 checkpoint for Kannada)
+# whisperx
+spacy>=3.8.0
+indic-nlp-library>=0.92
+# IndicTrans2 (MIT — commercial safe) & Indic Parler-TTS (Apache 2.0 — commercial safe)
+transformers>=4.46.0
+torch>=2.4.0
+torchaudio>=2.4.0
+# Optional gated add-ons (require HF_TOKEN / weight license review)
+# pyannote.audio
+# demucs

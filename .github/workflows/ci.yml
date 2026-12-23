@@ -1,0 +1,110 @@
+name: LinguaVision AI CI
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+    branches: [main, master, develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-checks:
+    name: Backend Lint, Compile & Unit Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements-api.txt
+
+      - name: Install API dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-api.txt
+
+      - name: Run Ruff lint
+        run: ruff check app tests ../infra/scripts
+
+      - name: Compile-check all Python modules
+        run: python -m compileall -q app tests ../infra/scripts
+
+      - name: Run backend unit tests
+        env:
+          PYTHONPATH: .
+        run: python -m unittest discover -s tests/unit -v
+
+      - name: Verify FastAPI app imports cleanly
+        env:
+          APP_ENV: development
+          PYTHONPATH: .
+        run: python -c "from app.main import app; print('Routes:', len(app.routes))"
+
+  android-build-test:
+    name: Android Kotlin Unit Tests & Debug APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          # Uses explicit Gradle version until ./gradlew wrapper files are generated
+          # in Android Studio and committed to android/.
+          gradle-version: "8.10.2"
+
+      - name: Run unit tests and assemble debug APK
+        run: gradle --no-daemon testDebugUnitTest assembleDebug
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linguavision-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+  security-hygiene:
+    name: Secret & Config Hygiene Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check no committed env/keystore files
+        run: |
+          bad_files=$(find . -maxdepth 4 \( -name ".env" -o -name "*.keystore" -o -name "*.jks" -o -name "google-services.json" \) -not -path "./.git/*")
+          if [ -n "$bad_files" ]; then
+            echo "ERROR: Forbidden secret/config files tracked:"
+            echo "$bad_files"
+            exit 1
+          fi
+
+      - name: Check Android BuildConfig/source contains no provider secrets
+        run: |
+          if grep -rnE "(SUPABASE_SERVICE_ROLE_KEY|HF_TOKEN|S3_SECRET_KEY|CLOUD_TTS_API_KEY|hf_[A-Za-z0-9]{20,})" android/; then
+            echo "ERROR: Potential backend secret detected inside android/!"
+            exit 1
+          fi
