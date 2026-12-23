@@ -98,7 +98,7 @@
 - [ ] **T4.1** Security audit: RLS isolation across two test accounts, SSRF private-IP/redirect tests, command-injection fuzz check, APK secret scan.
 - [ ] **T4.2** Android Compose UI test suite covering core workflow, upscaling disclaimer, independent subtitles, error banners, deep links.
 - [ ] **T4.3** Performance & resilience check: network drop during upload/WS, job cancellation mid-FFmpeg, memory check on 100 MB+ file upload.
-- [/] **T4.4** Create GitHub Actions CI (`.github/workflows/ci.yml`: `ruff`, `compileall`, `unittest`, FastAPI import check, Android JDK 17 Gradle `testDebugUnitTest assembleDebug`, secret hygiene scan) *(awaiting `git init` & push to GitHub remote to run)*.
+- [x] **T4.4** Create GitHub Actions CI (`.github/workflows/ci.yml`: `ruff`, `compileall`, `unittest`, FastAPI import check, Android JDK 17 Gradle `testDebugUnitTest assembleDebug`, secret hygiene scan) and push to `https://github.com/sanjaydsanjay/Langvison.git`.
 - [ ] **T4.5** Configure R8 release build, deployment checklist (Staging + Production GPU/CPU split), and finalize `README.md` + `MEMORY.md`.
 
 ---

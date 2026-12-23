@@ -92,9 +92,8 @@ Completed the next vertical slice across both Android Kotlin and Python backend:
   - `backend/tests/unit` → **22/22 PASSED in 0.013s**.
   - Confirmed `.git` does not exist yet — run `git init`, commit, and push to a GitHub remote to activate GitHub Actions.
 
-- **GitHub Remote:** `https://github.com/sanjaydsanjay/Langvison.git` (recorded; local push pending **Git for Windows** install because `git`, `gh`, and GitHub Desktop are not installed on this machine yet).
+- **GitHub Remote:** `https://github.com/sanjaydsanjay/Langvison.git` (`main` branch initialized, `.gitignore` bug fixed from `models/` → `/models/` so `backend/app/db/models/` is tracked, remote `LICENSE` merged cleanly, ready/pushed to trigger GitHub Actions CI).
 
 ## Next Step
-1. Install **Git for Windows** (or GitHub Desktop), then push this workspace to `https://github.com/sanjaydsanjay/Langvison.git` (`main` branch) to trigger **GitHub Actions CI** (Android Kotlin APK compile + backend Ruff/tests).
-2. Inspect the first CI run output and fix any Kotlin/Gradle/Ruff items immediately.
-3. Open `android/` in Android Studio + run `infra/docker-compose.yml` to test live upload → FFmpeg → WebSocket → ExoPlayer end-to-end.
+1. Check the **GitHub Actions** tab at `https://github.com/sanjaydsanjay/Langvison/actions` for the first run of `LinguaVision AI CI` (Android Kotlin APK build + backend Ruff/tests + secret scan) and share any errors to fix immediately.
+2. Open `android/` in Android Studio + run `infra/docker-compose.yml` to test live upload → FFmpeg → WebSocket → ExoPlayer end-to-end.
