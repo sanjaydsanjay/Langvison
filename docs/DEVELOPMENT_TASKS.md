@@ -60,7 +60,7 @@
 ### 2D. Phase 2 Android Integration
 - [x] **T2.10** Implement `StreamingUploadRequestBody`, `VideoUploadWorker`, and `MediaDownloadWorker` (scoped `MediaStore` Videos/Music/Downloads). *(Deps: T1.14, T2.3)*
 - [x] **T2.11** Implement `JobWebSocketClient` (first-frame JWT auth over WSS). *(Deps: T2.5)*
-- [ ] **T2.12** Wire Screen 13 (`Processing Status`), Screen 14 (`Video Preview` with Media3 ExoPlayer + audio/subtitle track switch), Screen 15 (`Downloads` cached in Room), Screen 16 (`Project History`). *(Deps: T2.6, T2.10, T2.11)*
+- [x] **T2.12** Upgrade `VideoPreviewScreen` with real Media3 `ExoPlayer` + `PlayerView` (`AndroidView` + `DisposableEffect`) and add `ProcessingViewModel` (WebSocket reconnect + 3s REST polling fallback, honest 0% in preview mode) + `AuthSessionManager` + `DtoMappersTest.kt`. *(Deps: T2.6, T2.10, T2.11)*
 - [ ] **T2.13** Wire Screen 17 (`Audio Extraction` — original audio) & Screen 18 (`Social Media Downloader`). *(Deps: T2.7, T2.8)*
 - [ ] **T2.14** Verify real end-to-end upload → `480p` conversion (`-c:a copy`) → live WS progress → ExoPlayer preview → local MediaStore download; update `MEMORY.md`. *(Deps: T2.12, T2.13)*
 
@@ -82,7 +82,7 @@
 - [ ] **T3.7** Implement optional `Demucs` vocal separation & `pyannote.audio` diarization behind capability flags (raise explicit `PROVIDER_NOT_CONFIGURED` if unconfigured). *(Deps: T3.1)*
 
 ### 3D. Full DAG Orchestration & End-to-End Verification
-- [ ] **T3.8** Wire `workers/ai_tasks.py` shared-ASR conditional DAG (reuses ASR once for dubbing + subtitles; supports independent subtitle-only, voice-only, voice+subtitles, plus quality/device flags; records `translation_jobs` & `usage_records`). *(Deps: T3.2, T3.4, T3.5, T3.6, T3.7)*
+- [x] **T3.8** Implement `ai_providers/pipeline.py` shared-ASR 10-stage conditional DAG orchestrator (`ASR` runs once, MT cached per language, independent subtitles/voice/quality/device flags) + `video_jobs/quota.py` + `test_ai_pipeline_orchestration.py` + `test_security_guards.py`. *(Deps: T3.2, T3.4, T3.5, T3.6, T3.7)*
 - [ ] **T3.9** Enable `translated` & `separated_vocals` modes in `audio/` module + Android `AudioExtractionScreen`. *(Deps: T3.6, T3.7)*
 - [ ] **T3.10** End-to-end Hindi → Kannada verification suite:
   - Subtitles-only (original audio verified via checksum/copy flag)

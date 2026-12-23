@@ -7,9 +7,6 @@ Non-commercial models (CC-BY-NC 4.0 / CPML) are blocked unless explicitly allowe
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
-from app.core.config import get_settings
-from app.core.exceptions import AppError, ProviderNotConfiguredError
-
 # Audited per docs/TECH_STACK.md Section 4
 NON_COMMERCIAL_MODELS = {
     "nllb-200": "Meta NLLB-200 weights are CC-BY-NC 4.0 (non-commercial).",
@@ -35,6 +32,9 @@ class ASRResult:
 
 
 def enforce_commercial_license_guard(model_key: str) -> None:
+    from app.core.config import get_settings
+    from app.core.exceptions import AppError
+
     s = get_settings()
     reason = NON_COMMERCIAL_MODELS.get(model_key.lower())
     if reason and not s.allow_non_commercial_models:
@@ -62,7 +62,11 @@ class TranslationProvider(ABC):
 class TTSProvider(ABC):
     @abstractmethod
     def synthesize(
-        self, text: str, language_code: str, output_wav_path: str, voice_style: str = "neutral"
+        self,
+        text: str,
+        language_code: str,
+        output_wav_path: str,
+        voice_style: str = "neutral",
     ) -> None: ...
 
 
@@ -77,6 +81,9 @@ class DiarizationProvider(ABC):
 
 
 def get_asr_provider() -> ASRProvider:
+    from app.core.config import get_settings
+    from app.core.exceptions import ProviderNotConfiguredError
+
     name = get_settings().asr_provider
     if name == "none":
         raise ProviderNotConfiguredError(
@@ -86,6 +93,9 @@ def get_asr_provider() -> ASRProvider:
 
 
 def get_translation_provider() -> TranslationProvider:
+    from app.core.config import get_settings
+    from app.core.exceptions import ProviderNotConfiguredError
+
     name = get_settings().translation_provider
     enforce_commercial_license_guard(name)
     if name == "none":
@@ -98,6 +108,9 @@ def get_translation_provider() -> TranslationProvider:
 
 
 def get_tts_provider() -> TTSProvider:
+    from app.core.config import get_settings
+    from app.core.exceptions import ProviderNotConfiguredError
+
     name = get_settings().tts_provider
     enforce_commercial_license_guard(name)
     if name == "none":

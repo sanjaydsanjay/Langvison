@@ -30,11 +30,18 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import com.linguavision.ai.core.designsystem.components.GlassCard
 import com.linguavision.ai.core.designsystem.components.GradientPrimaryButton
 import com.linguavision.ai.core.designsystem.components.PreviewModeBanner
@@ -78,7 +85,7 @@ fun ProcessingStatusScreen(
         ) {
             item {
                 PreviewModeBanner(
-                    "Honest Status: FastAPI/Celery/AI workers (Phases 2 & 3) are not connected yet, " +
+                    "Honest Status: FastAPI/Celery/AI workers are not connected in Preview Mode, " +
                         "so progress stays at 0% instead of simulating fake AI processing."
                 )
             }
@@ -93,7 +100,7 @@ fun ProcessingStatusScreen(
                             Text(previewJob?.title ?: "Configured Video Job", style = MaterialTheme.typography.titleLarge)
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "Real-time WebSocket progress will stream here once connected.",
+                                "Real-time WebSocket progress (ProcessingViewModel) streams here when connected.",
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         }
@@ -154,13 +161,16 @@ fun ProcessingStatusScreen(
     }
 }
 
-// Screen 14: Video Preview (Media3 ExoPlayer host wired in Phase 2)
+// Screen 14: Video Preview (Real Media3 ExoPlayer surface when mediaUrl is supplied)
 @Composable
 fun VideoPreviewScreen(
     jobId: String,
+    mediaUrl: String? = null,
     onBack: () -> Unit,
     onOpenDownloads: () -> Unit
 ) {
+    val context = LocalContext.current
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -180,29 +190,56 @@ fun VideoPreviewScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color(0xFF050811))
-                        .border(1.dp, NavySurfaceBorder, RoundedCornerShape(20.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Rounded.PlayArrow, null, tint = AccentCyanBright, modifier = Modifier.size(56.dp))
-                        Spacer(Modifier.height(6.dp))
-                        Text("Media3 ExoPlayer Surface", style = MaterialTheme.typography.titleMedium)
-                        Text("Streams signed output URL once backend renders video", style = MaterialTheme.typography.labelSmall)
+                if (!mediaUrl.isNullOrBlank()) {
+                    val exoPlayer = remember(mediaUrl) {
+                        ExoPlayer.Builder(context).build().apply {
+                            setMediaItem(MediaItem.fromUri(mediaUrl))
+                            prepare()
+                            playWhenReady = false
+                        }
+                    }
+                    DisposableEffect(exoPlayer) {
+                        onDispose { exoPlayer.release() }
+                    }
+                    AndroidView(
+                        factory = { ctx ->
+                            PlayerView(ctx).apply {
+                                player = exoPlayer
+                                useController = true
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(20.dp))
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0xFF050811))
+                            .border(1.dp, NavySurfaceBorder, RoundedCornerShape(20.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Rounded.PlayArrow, null, tint = AccentCyanBright, modifier = Modifier.size(56.dp))
+                            Spacer(Modifier.height(6.dp))
+                            Text("Media3 ExoPlayer Ready", style = MaterialTheme.typography.titleMedium)
+                            Text("Streams signed output URL once backend renders video", style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
             }
-            item {
-                PreviewModeBanner("UI Preview Mode — No generated video URL exists yet. Audio track & subtitle switchers activate automatically when playing real outputs.")
+            if (mediaUrl.isNullOrBlank()) {
+                item {
+                    PreviewModeBanner("UI Preview Mode — No generated video URL exists yet. Audio track & subtitle switchers activate automatically when playing real outputs.")
+                }
             }
             item {
                 GlassCard {
-                    Text("Track Controls (Ready for Phase 2/3)", style = MaterialTheme.typography.titleMedium)
+                    Text("Track Controls", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         StatusPill("Audio: Original / Translated", color = AccentCyan)

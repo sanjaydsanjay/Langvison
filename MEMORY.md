@@ -94,6 +94,34 @@ Completed the next vertical slice across both Android Kotlin and Python backend:
 
 - **GitHub Remote:** `https://github.com/sanjaydsanjay/Langvison.git` (`main` branch initialized, `.gitignore` bug fixed from `models/` → `/models/` so `backend/app/db/models/` is tracked, remote `LICENSE` merged cleanly, ready/pushed to trigger GitHub Actions CI).
 
+### 2026-12-23 — Fixed GitHub Actions CI Failure (164 Ruff Errors) → All 3 Jobs GREEN
+- **Failed Baseline Run:** `51326416154` (commit `8e1dd36`) — `Backend Lint, Compile & Unit Tests` failed at Step 5 (`Run Ruff lint`). `Android Kotlin Unit Tests & Debug APK` and `Secret & Config Hygiene Scan` passed.
+- **Root Cause (Reproduced Locally with `ruff 0.17.8` in scratch folder):** 164 lint findings (`100` × `E501` line > 100 chars, `61` × `B008` `Depends()` in parameter defaults, `1` × `B904` missing `from exc`, `1` × `F401` unused import, `1` × `I001` unsorted imports). Raw GitHub log download returned HTTP `403` without admin auth; reproduced identically locally.
+- **Real Fixes Applied (Zero Rules Disabled, Zero `# noqa`, Zero CI Checks Removed — commit `33be8d7`):**
+  - Added idiomatic FastAPI `Annotated` aliases: `CurrentUserDep` (`backend/app/core/security.py`), `DbSessionDep` (`backend/app/db/session.py`), and `Annotated[None, Depends(rate_limit(...))]` across all routers (reordering default parameters after required parameters).
+  - Fixed `B904` exception chaining in `backend/app/core/rate_limit.py` (`raise AppError(...) from exc`).
+  - Formatted all Python files with `ruff format` and wrapped remaining long strings/constraints/docstrings cleanly to ≤100 chars (27 files updated).
+- **Verified Green CI Run:** **`51344037667`** (commit `33be8d70e0aec0b6ed690f7ae09d66e39c641c7b`) — **ALL 3 JOBS `completed / success`:**
+  - `Backend Lint, Compile & Unit Tests` (`158622410880`): Ruff, compileall, unittest, and FastAPI import check all **PASS**.
+  - `Android Kotlin Unit Tests & Debug APK` (`158622410397`): JDK 17 Gradle `testDebugUnitTest assembleDebug` + APK artifact upload **PASS**.
+  - `Secret & Config Hygiene Scan` (`158622410923`): Forbidden files + `android/` secret scan **PASS**.
+- **Minor Warning Noted (Non-blocking):** GitHub runner warned that `actions/checkout@v4` and `actions/setup-python@v5` target Node.js 20 (can be bumped in a future maintenance commit).
+
+### 2026-12-23 — Next Phase Completed: Conditional 10-Stage AI Orchestrator + Android ExoPlayer & Live Job VM
+- **Backend Phase 3 Orchestration & Quota Guardrails:**
+  - `backend/app/modules/ai_providers/pipeline.py` — full conditional 10-stage DAG orchestrator (`run_conditional_ai_pipeline`) supporting shared single-ASR pass across dubbing + subtitles, MT language caching (e.g., HI→EN dub + HI→KN subs vs single KN MT call), independent subtitle-only mode preserving audio/video streams, clamped `[1.0, 1.30]` `atempo` checks, UTF-8 Kannada `SRT`/`VTT`/`ASS` generation, and single-pass FFmpeg command building (`shell=False`).
+  - `backend/app/modules/ai_providers/interfaces.py` — lazy config/exception imports so AI provider contracts stay cleanly importable in pure-Python test environments.
+  - `backend/app/modules/video_jobs/quota.py` — pure quota allowance validator (`jobs_used`/`minutes_used` vs configurable `plan_configs`).
+  - New tests: `backend/tests/unit/test_ai_pipeline_orchestration.py` (7 tests) & `backend/tests/unit/test_security_guards.py` (3 tests covering SSRF IP blocklist, container magic bytes, and non-commercial model blocking; run live in CI where `requirements-api.txt` is installed).
+- **Android Phase 2/3 Real Wiring:**
+  - `android/.../feature/jobs/ProcessingViewModel.kt` — live first-frame-auth WebSocket consumer with exponential backoff reconnect (5 retries) + 3s REST polling fallback, cancel action, and truthful 0% hold in `UI_PREVIEW_MODE`.
+  - `android/.../feature/jobs/JobScreens.kt` — upgraded `VideoPreviewScreen` to embed real **Media3 `ExoPlayer` + `PlayerView`** via `AndroidView` + `DisposableEffect` release when a signed `mediaUrl` is supplied.
+  - `android/.../data/repository/AuthSessionManager.kt` — Keystore JWT session + DataStore onboarding coordinator.
+  - `android/app/src/test/java/com/linguavision/ai/DtoMappersTest.kt` — unit tests covering `ProfileDto`, `PlanConfigDto`, `LanguageDto` (Kannada native script), `VideoJobDto`, and `mapApiErrorCode`.
+- **Verification Executed Locally:**
+  - `ruff check app tests ../infra/scripts` → **All checks passed!**
+  - `python -m compileall -q app tests ../infra/scripts` → **PASSED (`COMPILEALL_OK`)**
+  - `python -m unittest discover -s tests/unit -v` → **32 discovered: 29 PASS locally, 3 skipped locally (CI deps), 0 FAIL**.
+
 ## Next Step
-1. Check the **GitHub Actions** tab at `https://github.com/sanjaydsanjay/Langvison/actions` for the first run of `LinguaVision AI CI` (Android Kotlin APK build + backend Ruff/tests + secret scan) and share any errors to fix immediately.
-2. Open `android/` in Android Studio + run `infra/docker-compose.yml` to test live upload → FFmpeg → WebSocket → ExoPlayer end-to-end.
+- Verify the new GitHub Actions CI run passes all 3 jobs (including `DtoMappersTest`, Media3 ExoPlayer compile, and live `test_security_guards.py`), then connect live Supabase Auth + Docker Compose stack to run real upload → FFmpeg → WebSocket → ExoPlayer end-to-end.
