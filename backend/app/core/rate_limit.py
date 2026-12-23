@@ -2,11 +2,11 @@ import time
 from collections.abc import Callable
 
 import redis.asyncio as aioredis
-from fastapi import Depends, Request
+from fastapi import Request
 
 from app.core.config import get_settings
 from app.core.exceptions import AppError
-from app.core.security import CurrentUser, get_current_user
+from app.core.security import CurrentUserDep
 
 _redis_pool: aioredis.Redis | None = None
 
@@ -22,7 +22,7 @@ def get_redis() -> aioredis.Redis:
 def rate_limit(bucket_name: str, max_requests_per_min: int) -> Callable:
     async def dependency(
         request: Request,
-        user: CurrentUser = Depends(get_current_user),
+        user: CurrentUserDep,
     ) -> None:
         now_window = int(time.time() // 60)
         key = f"rl:{bucket_name}:{user.id}:{now_window}"
@@ -43,7 +43,7 @@ def rate_limit(bucket_name: str, max_requests_per_min: int) -> Callable:
                 )
         except AppError:
             raise
-        except Exception:
+        except Exception as exc:
             # In dev environments without Redis running, avoid crashing harmless reads;
             # production deployments always enforce Redis availability via /health/ready.
             if get_settings().app_env == "production":
@@ -51,6 +51,6 @@ def rate_limit(bucket_name: str, max_requests_per_min: int) -> Callable:
                     code="INTERNAL_ERROR",
                     message="Rate limiter unavailable.",
                     status_code=503,
-                )
+                ) from exc
 
     return dependency

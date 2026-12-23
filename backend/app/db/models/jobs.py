@@ -36,11 +36,13 @@ class VideoJob(Base, TimestampMixin):
         CheckConstraint("queue_name IN ('media_cpu', 'ai_gpu', 'priority')", name="ck_vj_queue"),
         CheckConstraint("progress_percent BETWEEN 0 AND 100", name="ck_vj_progress"),
         CheckConstraint(
-            "target_quality IS NULL OR target_quality IN ('360p','480p','720p','1080p','1440p','2160p')",
+            "target_quality IS NULL OR target_quality IN "
+            "('360p','480p','720p','1080p','1440p','2160p')",
             name="ck_vj_quality",
         ),
         CheckConstraint(
-            "device_preset IS NULL OR device_preset IN ('mobile','tablet','laptop','desktop','custom')",
+            "device_preset IS NULL OR device_preset IN "
+            "('mobile','tablet','laptop','desktop','custom')",
             name="ck_vj_device",
         ),
         CheckConstraint("fit_mode IS NULL OR fit_mode IN ('fit', 'crop')", name="ck_vj_fit"),

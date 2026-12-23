@@ -44,7 +44,9 @@ def deduplicate_hallucination_loops(segments: list[str]) -> list[str]:
     return deduped
 
 
-def estimate_dubbing_length_risk(source_text: str, translated_text: str, max_ratio: float = 1.30) -> tuple[float, bool]:
+def estimate_dubbing_length_risk(
+    source_text: str, translated_text: str, max_ratio: float = 1.30
+) -> tuple[float, bool]:
     """Return (char_length_ratio, exceeds_natural_tempo_risk) for dubbing review."""
     src_len = max(1, len(source_text.strip()))
     tgt_len = len(translated_text.strip())

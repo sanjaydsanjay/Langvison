@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
 import jwt
@@ -47,13 +47,18 @@ def decode_supabase_jwt(token: str) -> dict[str, Any]:
                 audience=settings.supabase_jwt_audience,
             )
     except jwt.ExpiredSignatureError as exc:
-        raise AppError("UNAUTHORIZED", "Authentication token has expired.", status_code=401) from exc
+        raise AppError(
+            "UNAUTHORIZED", "Authentication token has expired.", status_code=401
+        ) from exc
     except jwt.InvalidTokenError as exc:
         raise AppError("UNAUTHORIZED", "Invalid authentication token.", status_code=401) from exc
 
     raise AppError(
         code="PROVIDER_NOT_CONFIGURED",
-        message="Supabase JWT validation is not configured (set SUPABASE_JWKS_URL or SUPABASE_JWT_SECRET).",
+        message=(
+            "Supabase JWT validation is not configured "
+            "(set SUPABASE_JWKS_URL or SUPABASE_JWT_SECRET)."
+        ),
         status_code=503,
     )
 
@@ -66,7 +71,9 @@ def current_user_from_token(token: str) -> CurrentUser:
     try:
         user_id = UUID(str(sub))
     except ValueError as exc:
-        raise AppError("UNAUTHORIZED", "Token subject is not a valid UUID.", status_code=401) from exc
+        raise AppError(
+            "UNAUTHORIZED", "Token subject is not a valid UUID.", status_code=401
+        ) from exc
     return CurrentUser(
         id=user_id,
         email=payload.get("email"),
@@ -81,3 +88,6 @@ async def get_current_user(authorization: str | None = Header(default=None)) -> 
     if not token:
         raise AppError("UNAUTHORIZED", "Empty Bearer authorization token.", status_code=401)
     return current_user_from_token(token)
+
+
+CurrentUserDep = Annotated[CurrentUser, Depends(get_current_user)]

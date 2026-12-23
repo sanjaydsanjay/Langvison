@@ -1,14 +1,13 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppError
-from app.core.security import CurrentUser, get_current_user
+from app.core.security import CurrentUserDep
 from app.db.models import Project
-from app.db.session import get_db
+from app.db.session import DbSessionDep
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -39,11 +38,11 @@ def _serialize(p: Project) -> dict:
 
 @router.get("")
 async def list_projects(
+    user: CurrentUserDep,
+    db: DbSessionDep,
     archived: bool = False,
     search: str | None = None,
     limit: int = Query(default=20, ge=1, le=100),
-    user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
 ) -> dict:
     stmt = (
         select(Project)
@@ -60,8 +59,8 @@ async def list_projects(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_project(
     body: ProjectCreate,
-    user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DbSessionDep,
 ) -> dict:
     proj = Project(user_id=user.id, title=body.title.strip(), description=body.description)
     db.add(proj)
@@ -73,11 +72,13 @@ async def create_project(
 @router.get("/{project_id}")
 async def get_project(
     project_id: UUID,
-    user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DbSessionDep,
 ) -> dict:
     proj = (
-        await db.execute(select(Project).where(Project.id == project_id, Project.user_id == user.id))
+        await db.execute(
+            select(Project).where(Project.id == project_id, Project.user_id == user.id)
+        )
     ).scalar_one_or_none()
     if proj is None:
         raise AppError("NOT_FOUND", "Project not found.", status_code=404)
@@ -88,11 +89,13 @@ async def get_project(
 async def update_project(
     project_id: UUID,
     body: ProjectUpdate,
-    user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DbSessionDep,
 ) -> dict:
     proj = (
-        await db.execute(select(Project).where(Project.id == project_id, Project.user_id == user.id))
+        await db.execute(
+            select(Project).where(Project.id == project_id, Project.user_id == user.id)
+        )
     ).scalar_one_or_none()
     if proj is None:
         raise AppError("NOT_FOUND", "Project not found.", status_code=404)
@@ -106,11 +109,13 @@ async def update_project(
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_project(
     project_id: UUID,
-    user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DbSessionDep,
 ) -> None:
     proj = (
-        await db.execute(select(Project).where(Project.id == project_id, Project.user_id == user.id))
+        await db.execute(
+            select(Project).where(Project.id == project_id, Project.user_id == user.id)
+        )
     ).scalar_one_or_none()
     if proj is None:
         raise AppError("NOT_FOUND", "Project not found.", status_code=404)

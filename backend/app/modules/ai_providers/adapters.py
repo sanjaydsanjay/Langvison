@@ -1,6 +1,6 @@
 """Lazy-loading production adapters for commercial-safe AI models (Phase 3).
 
-- ASR: faster-whisper (MIT) + optional WhisperX alignment (BSD-2-Clause; explicit align_model required for Kannada)
+- ASR: faster-whisper (MIT) + optional WhisperX (BSD-2-Clause; explicit align_model for Kannada)
 - Translation: IndicTrans2 (MIT) for EN<->Indic & Indic<->Indic
 - TTS: Indic Parler-TTS (Apache 2.0)
 
@@ -29,7 +29,9 @@ class FasterWhisperAdapter(ASRProvider):
                 "Install backend/requirements-ai.txt inside worker-ai container.",
             ) from exc
         size = model_size or get_settings().whisper_model_size
-        self._model = WhisperModel(size, device=device, compute_type="float16" if device == "cuda" else "int8")
+        self._model = WhisperModel(
+            size, device=device, compute_type="float16" if device == "cuda" else "int8"
+        )
 
     def transcribe(self, audio_wav_16k_path: str, language_hint: str | None = None) -> ASRResult:
         segments_iter, info = self._model.transcribe(
@@ -69,7 +71,9 @@ class IndicTrans2Adapter(TranslationProvider):
     ) -> list[str]:
         if not segments:
             return []
-        inputs = self._tokenizer(segments, return_tensors="pt", padding=True, truncation=True, max_length=256)
+        inputs = self._tokenizer(
+            segments, return_tensors="pt", padding=True, truncation=True, max_length=256
+        )
         outputs = self._model.generate(**inputs, max_length=256, num_beams=4)
         return self._tokenizer.batch_decode(outputs, skip_special_tokens=True)
 
@@ -87,8 +91,10 @@ class IndicParlerTTSAdapter(TTSProvider):
             ) from exc
         self._model_name = model_name
 
-    def synthesize(self, text: str, language_code: str, output_wav_path: str, voice_style: str = "neutral") -> None:
+    def synthesize(
+        self, text: str, language_code: str, output_wav_path: str, voice_style: str = "neutral"
+    ) -> None:
         raise ProviderNotConfiguredError(
             "Indic Parler-TTS",
-            "GPU runtime inference hook ready — download weights & set HF_TOKEN on worker-ai before enabling.",
+            "GPU inference hook ready — download weights & set HF_TOKEN on worker-ai.",
         )

@@ -33,14 +33,19 @@ def validate_magic_bytes(header: bytes, declared_mime: str) -> str:
     if detected is None:
         raise AppError(
             code="UNSUPPORTED_MEDIA_TYPE",
-            message="Uploaded file header does not match a permitted video container (MP4, WebM, MOV, MKV).",
+            message=(
+                "Uploaded file header does not match a permitted video container "
+                "(MP4, WebM, MOV, MKV)."
+            ),
             status_code=415,
             details={"declared_mime": declared_mime},
         )
     return detected
 
 
-def validate_declared_upload(filename: str, mime_type: str, file_size_bytes: int, max_mb: int) -> str:
+def validate_declared_upload(
+    filename: str, mime_type: str, file_size_bytes: int, max_mb: int
+) -> str:
     lower_name = filename.lower()
     ext = ""
     if "." in lower_name:

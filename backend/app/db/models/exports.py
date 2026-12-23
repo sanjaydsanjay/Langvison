@@ -73,7 +73,8 @@ class DownloadJob(Base, TimestampMixin):
             name="ck_dj_auth_mode",
         ),
         CheckConstraint(
-            "status IN ('validating','ready_formats','queued','downloading','completed','rejected','failed','cancelled')",
+            "status IN ('validating','ready_formats','queued','downloading',"
+            "'completed','rejected','failed','cancelled')",
             name="ck_dj_status",
         ),
         Index("idx_download_jobs_user_created", "user_id", "created_at"),
@@ -107,7 +108,8 @@ class UsageRecord(Base):
     __tablename__ = "usage_records"
     __table_args__ = (
         CheckConstraint(
-            "metric_type IN ('job_count','processing_minutes','asr_minutes','tts_characters','storage_bytes','download_bytes')",
+            "metric_type IN ('job_count','processing_minutes','asr_minutes',"
+            "'tts_characters','storage_bytes','download_bytes')",
             name="ck_ur_metric",
         ),
         CheckConstraint("status IN ('reserved', 'committed', 'released')", name="ck_ur_status"),

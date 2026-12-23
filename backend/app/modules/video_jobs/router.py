@@ -1,17 +1,17 @@
 from datetime import UTC, datetime
+from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.exceptions import AppError, ProviderNotConfiguredError
 from app.core.rate_limit import rate_limit
-from app.core.security import CurrentUser, get_current_user
+from app.core.security import CurrentUserDep
 from app.db.models import UploadedVideo, VideoJob
-from app.db.session import get_db
+from app.db.session import DbSessionDep
 from app.modules.users.router import get_active_plan_for_user
 from app.modules.video_jobs.planner import JobPlanRequest, build_execution_plan
 
@@ -32,7 +32,9 @@ class CreateJobRequest(BaseModel):
     enable_quality_conversion: bool = False
     target_quality: str | None = Field(default=None, pattern="^(360p|480p|720p|1080p|1440p|2160p)$")
     enable_device_optimization: bool = False
-    device_preset: str | None = Field(default=None, pattern="^(mobile|tablet|laptop|desktop|custom)$")
+    device_preset: str | None = Field(
+        default=None, pattern="^(mobile|tablet|laptop|desktop|custom)$"
+    )
     target_width: int | None = Field(default=None, ge=240, le=3840)
     target_height: int | None = Field(default=None, ge=240, le=3840)
     fit_mode: str = Field(default="fit", pattern="^(fit|crop)$")
@@ -48,7 +50,8 @@ def _validate_entitlements_and_flags(body: CreateJobRequest, plan) -> None:
     ):
         raise AppError(
             "VALIDATION_ERROR",
-            "Enable at least one processing feature (voice, subtitles, quality, or device optimization).",
+            "Enable at least one processing feature "
+            "(voice, subtitles, quality, or device optimization).",
         )
     if body.enable_quality_conversion and body.target_quality not in plan.allowed_resolutions:
         raise AppError(
@@ -60,26 +63,51 @@ def _validate_entitlements_and_flags(body: CreateJobRequest, plan) -> None:
         if body.device_preset not in plan.allowed_device_presets:
             raise AppError(
                 "FORBIDDEN",
-                f"Device preset '{body.device_preset}' is not allowed on your {plan.display_name} plan.",
+                (
+                    f"Device preset '{body.device_preset}' is not allowed on your "
+                    f"{plan.display_name} plan."
+                ),
                 status_code=403,
             )
         if body.device_preset == "custom":
-            if not body.target_width or not body.target_height or body.target_width % 2 != 0 or body.target_height % 2 != 0:
-                raise AppError("VALIDATION_ERROR", "Custom dimensions must be even integers between 240 and 3840.")
-    if body.enable_subtitles and body.subtitle_mode in ("hardcoded", "both") and not plan.allow_hardcoded_subs:
-        raise AppError("FORBIDDEN", "Hardcoded styled subtitles require the Premium plan.", status_code=403)
+            if (
+                not body.target_width
+                or not body.target_height
+                or body.target_width % 2 != 0
+                or body.target_height % 2 != 0
+            ):
+                raise AppError(
+                    "VALIDATION_ERROR",
+                    "Custom dimensions must be even integers between 240 and 3840.",
+                )
+    if (
+        body.enable_subtitles
+        and body.subtitle_mode in ("hardcoded", "both")
+        and not plan.allow_hardcoded_subs
+    ):
+        raise AppError(
+            "FORBIDDEN",
+            "Hardcoded styled subtitles require the Premium plan.",
+            status_code=403,
+        )
 
 
 def _assert_ai_providers_configured(body: CreateJobRequest) -> None:
     s = get_settings()
-    if body.enable_voice_translation or body.enable_subtitles:
-        if s.asr_provider == "none":
-            raise ProviderNotConfiguredError("ASR (Whisper)", "Set ASR_PROVIDER and run worker-ai (Phase 3).")
+    if (body.enable_voice_translation or body.enable_subtitles) and s.asr_provider == "none":
+        raise ProviderNotConfiguredError(
+            "ASR (Whisper)", "Set ASR_PROVIDER and run worker-ai (Phase 3)."
+        )
     if body.enable_voice_translation:
         if s.translation_provider == "none":
-            raise ProviderNotConfiguredError("Translation (IndicTrans2)", "Set TRANSLATION_PROVIDER (Phase 3).")
+            raise ProviderNotConfiguredError(
+                "Translation (IndicTrans2)", "Set TRANSLATION_PROVIDER (Phase 3)."
+            )
         if s.tts_provider == "none" and not (s.cloud_tts_provider and s.cloud_tts_api_key):
-            raise ProviderNotConfiguredError("TTS (Indic Parler-TTS / Cloud)", "Set TTS_PROVIDER or Cloud TTS credentials (Phase 3).")
+            raise ProviderNotConfiguredError(
+                "TTS (Indic Parler-TTS / Cloud)",
+                "Set TTS_PROVIDER or Cloud TTS credentials (Phase 3).",
+            )
 
 
 def _serialize_job(j: VideoJob) -> dict:
@@ -110,14 +138,17 @@ def _serialize_job(j: VideoJob) -> dict:
 @router.post("/estimate")
 async def estimate_job(
     body: CreateJobRequest,
-    user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DbSessionDep,
 ) -> dict:
     _, plan = await get_active_plan_for_user(db, user)
     _validate_entitlements_and_flags(body, plan)
     video = (
         await db.execute(
-            select(UploadedVideo).where(UploadedVideo.id == body.uploaded_video_id, UploadedVideo.user_id == user.id)
+            select(UploadedVideo).where(
+                UploadedVideo.id == body.uploaded_video_id,
+                UploadedVideo.user_id == user.id,
+            )
         )
     ).scalar_one_or_none()
     if video is None:
@@ -148,10 +179,10 @@ async def estimate_job(
 @router.post("", status_code=status.HTTP_202_ACCEPTED)
 async def create_job(
     body: CreateJobRequest,
+    user: CurrentUserDep,
+    db: DbSessionDep,
+    _rl: Annotated[None, Depends(rate_limit("jobs_create", get_settings().rate_limit_job_rpm))],
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-    _rl: None = Depends(rate_limit("jobs_create", get_settings().rate_limit_job_rpm)),
 ) -> dict:
     _, plan = await get_active_plan_for_user(db, user)
     _validate_entitlements_and_flags(body, plan)
@@ -160,7 +191,10 @@ async def create_job(
     if idempotency_key:
         existing = (
             await db.execute(
-                select(VideoJob).where(VideoJob.user_id == user.id, VideoJob.idempotency_key == idempotency_key)
+                select(VideoJob).where(
+                    VideoJob.user_id == user.id,
+                    VideoJob.idempotency_key == idempotency_key,
+                )
             )
         ).scalar_one_or_none()
         if existing:
@@ -168,7 +202,10 @@ async def create_job(
 
     video = (
         await db.execute(
-            select(UploadedVideo).where(UploadedVideo.id == body.uploaded_video_id, UploadedVideo.user_id == user.id)
+            select(UploadedVideo).where(
+                UploadedVideo.id == body.uploaded_video_id,
+                UploadedVideo.user_id == user.id,
+            )
         )
     ).scalar_one_or_none()
     if video is None:
@@ -232,10 +269,10 @@ async def create_job(
 
 @router.get("")
 async def list_jobs(
+    user: CurrentUserDep,
+    db: DbSessionDep,
     status_filter: str | None = Query(default=None, alias="status"),
     limit: int = Query(default=20, ge=1, le=100),
-    user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
 ) -> dict:
     stmt = (
         select(VideoJob)
@@ -252,8 +289,8 @@ async def list_jobs(
 @router.get("/{job_id}")
 async def get_job(
     job_id: UUID,
-    user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DbSessionDep,
 ) -> dict:
     job = (
         await db.execute(select(VideoJob).where(VideoJob.id == job_id, VideoJob.user_id == user.id))
@@ -266,8 +303,8 @@ async def get_job(
 @router.post("/{job_id}/cancel")
 async def cancel_job(
     job_id: UUID,
-    user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DbSessionDep,
 ) -> dict:
     job = (
         await db.execute(select(VideoJob).where(VideoJob.id == job_id, VideoJob.user_id == user.id))
@@ -275,7 +312,9 @@ async def cancel_job(
     if job is None:
         raise AppError("NOT_FOUND", "Job not found.", status_code=404)
     if job.status in ("completed", "failed", "cancelled"):
-        raise AppError("CONFLICT", f"Job already in terminal state '{job.status}'.", status_code=409)
+        raise AppError(
+            "CONFLICT", f"Job already in terminal state '{job.status}'.", status_code=409
+        )
     job.cancel_requested = True
     if job.status == "queued":
         job.status = "cancelled"

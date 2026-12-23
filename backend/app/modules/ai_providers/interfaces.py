@@ -47,7 +47,9 @@ def enforce_commercial_license_guard(model_key: str) -> None:
 
 class ASRProvider(ABC):
     @abstractmethod
-    def transcribe(self, audio_wav_16k_path: str, language_hint: str | None = None) -> ASRResult: ...
+    def transcribe(
+        self, audio_wav_16k_path: str, language_hint: str | None = None
+    ) -> ASRResult: ...
 
 
 class TranslationProvider(ABC):
@@ -59,7 +61,9 @@ class TranslationProvider(ABC):
 
 class TTSProvider(ABC):
     @abstractmethod
-    def synthesize(self, text: str, language_code: str, output_wav_path: str, voice_style: str = "neutral") -> None: ...
+    def synthesize(
+        self, text: str, language_code: str, output_wav_path: str, voice_style: str = "neutral"
+    ) -> None: ...
 
 
 class SeparationProvider(ABC):
@@ -75,7 +79,9 @@ class DiarizationProvider(ABC):
 def get_asr_provider() -> ASRProvider:
     name = get_settings().asr_provider
     if name == "none":
-        raise ProviderNotConfiguredError("ASR", "Set ASR_PROVIDER=faster_whisper on worker-ai (Phase 3).")
+        raise ProviderNotConfiguredError(
+            "ASR", "Set ASR_PROVIDER=faster_whisper on worker-ai (Phase 3)."
+        )
     raise ProviderNotConfiguredError("ASR", f"Adapter '{name}' is not installed in this container.")
 
 
@@ -83,13 +89,19 @@ def get_translation_provider() -> TranslationProvider:
     name = get_settings().translation_provider
     enforce_commercial_license_guard(name)
     if name == "none":
-        raise ProviderNotConfiguredError("Translation", "Set TRANSLATION_PROVIDER=indictrans2 on worker-ai (Phase 3).")
-    raise ProviderNotConfiguredError("Translation", f"Adapter '{name}' is not installed in this container.")
+        raise ProviderNotConfiguredError(
+            "Translation", "Set TRANSLATION_PROVIDER=indictrans2 on worker-ai (Phase 3)."
+        )
+    raise ProviderNotConfiguredError(
+        "Translation", f"Adapter '{name}' is not installed in this container."
+    )
 
 
 def get_tts_provider() -> TTSProvider:
     name = get_settings().tts_provider
     enforce_commercial_license_guard(name)
     if name == "none":
-        raise ProviderNotConfiguredError("TTS", "Set TTS_PROVIDER=indic_parler_tts or Cloud TTS credentials (Phase 3).")
+        raise ProviderNotConfiguredError(
+            "TTS", "Set TTS_PROVIDER=indic_parler_tts or Cloud TTS credentials (Phase 3)."
+        )
     raise ProviderNotConfiguredError("TTS", f"Adapter '{name}' is not installed in this container.")

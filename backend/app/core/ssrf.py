@@ -64,7 +64,9 @@ def validate_safe_external_url(url: str) -> ParseResult:
     except ValueError:
         # Hostname — resolve all A/AAAA addresses and reject any non-public IP.
         try:
-            infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
+            infos = socket.getaddrinfo(
+                host, parsed.port or (443 if parsed.scheme == "https" else 80)
+            )
         except socket.gaierror as exc:
             raise AppError(
                 code="URL_REJECTED",
@@ -87,7 +89,9 @@ def is_ip_blocked_value(ip_str: str) -> bool:
         return True
 
 
-async def safe_head_with_redirects(url: str, timeout_sec: float = 15.0) -> tuple[str, httpx.Response]:
+async def safe_head_with_redirects(
+    url: str, timeout_sec: float = 15.0
+) -> tuple[str, httpx.Response]:
     """Perform HEAD request while re-validating every redirect hop for SSRF."""
     current = url
     async with httpx.AsyncClient(follow_redirects=False, timeout=timeout_sec) as client:

@@ -26,7 +26,9 @@ from app.workers.events import ThrottledJobEventPublisher
 def probe_video_task(self, upload_id: str, user_id: str) -> dict:
     with SyncSessionLocal() as db:
         row = db.execute(
-            select(UploadedVideo).where(UploadedVideo.id == UUID(upload_id), UploadedVideo.user_id == UUID(user_id))
+            select(UploadedVideo).where(
+                UploadedVideo.id == UUID(upload_id), UploadedVideo.user_id == UUID(user_id)
+            )
         ).scalar_one_or_none()
         if row is None:
             return {"status": "missing"}
@@ -94,14 +96,20 @@ def run_video_job_task(self, job_id: str, user_id: str) -> dict:
             return {"status": "failed", "error_code": job.error_code}
 
         video = db.execute(
-            select(UploadedVideo).where(UploadedVideo.id == job.uploaded_video_id, UploadedVideo.user_id == UUID(user_id))
+            select(UploadedVideo).where(
+                UploadedVideo.id == job.uploaded_video_id, UploadedVideo.user_id == UUID(user_id)
+            )
         ).scalar_one()
 
         job.status = "rendering"
         job.started_at = datetime.now(UTC)
         job.current_stage_message = "Running conditional FFmpeg render"
         db.commit()
-        publisher.publish("progress", {"job_id": job_id, "status": "rendering", "progress_percent": 0.0}, force=True)
+        publisher.publish(
+            "progress",
+            {"job_id": job_id, "status": "rendering", "progress_percent": 0.0},
+            force=True,
+        )
 
         settings = get_settings()
         with tempfile.TemporaryDirectory(prefix="lv_render_") as tmpdir:
@@ -115,7 +123,9 @@ def run_video_job_task(self, job_id: str, user_id: str) -> dict:
                     RenderSpec(
                         input_video_path=local_in,
                         output_video_path=local_out,
-                        target_quality=job.target_quality if job.enable_quality_conversion else None,
+                        target_quality=job.target_quality
+                        if job.enable_quality_conversion
+                        else None,
                         device_preset=job.device_preset if job.enable_device_optimization else None,
                         custom_width=job.target_width,
                         custom_height=job.target_height,
@@ -179,7 +189,12 @@ def run_video_job_task(self, job_id: str, user_id: str) -> dict:
                 db.commit()
                 publisher.publish(
                     "completed",
-                    {"job_id": job_id, "status": "completed", "progress_percent": 100.0, "generated_video_id": str(gen_id)},
+                    {
+                        "job_id": job_id,
+                        "status": "completed",
+                        "progress_percent": 100.0,
+                        "generated_video_id": str(gen_id),
+                    },
                     force=True,
                 )
                 return {"status": "completed", "generated_video_id": str(gen_id)}
@@ -190,7 +205,12 @@ def run_video_job_task(self, job_id: str, user_id: str) -> dict:
                 db.commit()
                 publisher.publish(
                     "failed",
-                    {"job_id": job_id, "status": "failed", "error_code": "RENDER_FAILED", "error_message": job.error_message},
+                    {
+                        "job_id": job_id,
+                        "status": "failed",
+                        "error_code": "RENDER_FAILED",
+                        "error_message": job.error_message,
+                    },
                     force=True,
                 )
                 raise
@@ -200,7 +220,9 @@ def run_video_job_task(self, job_id: str, user_id: str) -> dict:
 def audio_extract_task(self, export_id: str, user_id: str) -> dict:
     with SyncSessionLocal() as db:
         exp = db.execute(
-            select(AudioExport).where(AudioExport.id == UUID(export_id), AudioExport.user_id == UUID(user_id))
+            select(AudioExport).where(
+                AudioExport.id == UUID(export_id), AudioExport.user_id == UUID(user_id)
+            )
         ).scalar_one_or_none()
         if exp is None:
             return {"status": "missing"}
@@ -211,7 +233,9 @@ def audio_extract_task(self, export_id: str, user_id: str) -> dict:
             return {"status": "failed"}
 
         video = db.execute(
-            select(UploadedVideo).where(UploadedVideo.id == exp.uploaded_video_id, UploadedVideo.user_id == UUID(user_id))
+            select(UploadedVideo).where(
+                UploadedVideo.id == exp.uploaded_video_id, UploadedVideo.user_id == UUID(user_id)
+            )
         ).scalar_one()
         exp.status = "processing"
         db.commit()
@@ -240,6 +264,7 @@ def audio_extract_task(self, export_id: str, user_id: str) -> dict:
 @celery_app.task(name="app.workers.tasks.download_authorized_media_task", bind=True)
 def download_authorized_media_task(self, download_id: str, user_id: str) -> dict:
     import httpx
+
     from app.core.ssrf import validate_safe_external_url
     from app.db.models import DownloadJob
 
@@ -249,7 +274,9 @@ def download_authorized_media_task(self, download_id: str, user_id: str) -> dict
 
     with SyncSessionLocal() as db:
         job = db.execute(
-            select(DownloadJob).where(DownloadJob.id == UUID(download_id), DownloadJob.user_id == UUID(user_id))
+            select(DownloadJob).where(
+                DownloadJob.id == UUID(download_id), DownloadJob.user_id == UUID(user_id)
+            )
         ).scalar_one_or_none()
         if job is None:
             return {"status": "missing"}
@@ -266,18 +293,25 @@ def download_authorized_media_task(self, download_id: str, user_id: str) -> dict
             try:
                 validate_safe_external_url(job.source_url)
                 written = 0
-                with httpx.stream("GET", job.source_url, follow_redirects=False, timeout=60.0) as resp:
+                with httpx.stream(
+                    "GET", job.source_url, follow_redirects=False, timeout=60.0
+                ) as resp:
                     resp.raise_for_status()
                     total = int(resp.headers.get("content-length") or 0)
                     with open(local_out, "wb") as fp:
                         for chunk in resp.iter_bytes(chunk_size=65536):
                             written += len(chunk)
                             if written > max_bytes:
-                                raise RuntimeError(f"Download exceeded {settings.max_direct_download_mb} MB limit.")
+                                raise RuntimeError(
+                                    f"Download exceeded {settings.max_direct_download_mb} MB limit."
+                                )
                             fp.write(chunk)
                             if total > 0:
                                 pct = round(min(100.0, (written / total) * 100.0), 2)
-                                publisher.publish("progress", {"download_job_id": download_id, "progress_percent": pct})
+                                publisher.publish(
+                                    "progress",
+                                    {"download_job_id": download_id, "progress_percent": pct},
+                                )
 
                 out_key = f"downloads/{user_id}/{download_id}/media.{ext}"
                 upload_file_from_path(local_out, out_key, job.mime_type or "video/mp4")
@@ -288,7 +322,9 @@ def download_authorized_media_task(self, download_id: str, user_id: str) -> dict
                 job.status = "completed"
                 job.expires_at = datetime.now(UTC) + timedelta(days=7)
                 db.commit()
-                publisher.publish("completed", {"download_job_id": download_id, "status": "completed"}, force=True)
+                publisher.publish(
+                    "completed", {"download_job_id": download_id, "status": "completed"}, force=True
+                )
                 return {"status": "completed", "bytes": written}
             except Exception as exc:
                 job.status = "failed"
@@ -297,7 +333,11 @@ def download_authorized_media_task(self, download_id: str, user_id: str) -> dict
                 db.commit()
                 publisher.publish(
                     "failed",
-                    {"download_job_id": download_id, "status": "failed", "error_message": job.error_message},
+                    {
+                        "download_job_id": download_id,
+                        "status": "failed",
+                        "error_message": job.error_message,
+                    },
                     force=True,
                 )
                 raise

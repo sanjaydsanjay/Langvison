@@ -155,7 +155,15 @@ def build_audio_extract_command(input_path: str, output_path: str, fmt: str) -> 
     fmt_key = fmt.lower()
     if fmt_key not in AUDIO_FORMAT_CODEC_MAP:
         raise ValueError(f"Unsupported audio export format: {fmt}")
-    return ["ffmpeg", "-y", "-hide_banner", "-i", input_path, *AUDIO_FORMAT_CODEC_MAP[fmt_key], output_path]
+    return [
+        "ffmpeg",
+        "-y",
+        "-hide_banner",
+        "-i",
+        input_path,
+        *AUDIO_FORMAT_CODEC_MAP[fmt_key],
+        output_path,
+    ]
 
 
 def build_asr_wav_extract_command(input_path: str, output_wav_path: str) -> list[str]:

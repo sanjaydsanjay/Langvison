@@ -8,9 +8,9 @@ QUALITY_HEIGHT_MAP: dict[str, int] = {
 }
 
 DEVICE_PRESET_MAP: dict[str, tuple[int, int]] = {
-    "mobile": (1080, 1920),   # 9:16 vertical
-    "tablet": (1440, 1080),   # 4:3
-    "laptop": (1920, 1200),   # 16:10
+    "mobile": (1080, 1920),  # 9:16 vertical
+    "tablet": (1440, 1080),  # 4:3
+    "laptop": (1920, 1200),  # 16:10
     "desktop": (1920, 1080),  # 16:9
 }
 

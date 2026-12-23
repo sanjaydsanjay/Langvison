@@ -78,7 +78,9 @@ def generate_srt(cues: list[SubtitleCue], max_chars_per_line: int = 42) -> str:
     blocks: list[str] = []
     for idx, cue in enumerate(sanitized, start=1):
         wrapped = wrap_subtitle_lines(cue.text, max_chars_per_line=max_chars_per_line, max_lines=2)
-        blocks.append(f"{idx}\n{_fmt_srt_time(cue.start_sec)} --> {_fmt_srt_time(cue.end_sec)}\n{wrapped}")
+        blocks.append(
+            f"{idx}\n{_fmt_srt_time(cue.start_sec)} --> {_fmt_srt_time(cue.end_sec)}\n{wrapped}"
+        )
     return "\n\n".join(blocks) + ("\n" if blocks else "")
 
 
@@ -91,7 +93,9 @@ def generate_vtt(cues: list[SubtitleCue], max_chars_per_line: int = 42) -> str:
     return "\n\n".join(blocks) + "\n"
 
 
-def generate_ass(cues: list[SubtitleCue], style: SubtitleStyle, max_chars_per_line: int = 42) -> str:
+def generate_ass(
+    cues: list[SubtitleCue], style: SubtitleStyle, max_chars_per_line: int = 42
+) -> str:
     """Generate styled ASS script ready for FFmpeg libass + HarfBuzz Indic burn-in."""
     sanitized = _sanitize_cue_timing(cues)
     alignment = {"bottom": 2, "center": 5, "top": 8}.get(style.position, 2)
@@ -108,9 +112,10 @@ def generate_ass(cues: list[SubtitleCue], style: SubtitleStyle, max_chars_per_li
         f"PlayResY: {style.play_res_y}\n"
         "ScaledBorderAndShadow: yes\n\n"
         "[V4+ Styles]\n"
-        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
-        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
-        "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, "
+        "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, "
+        "ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
+        "MarginR, MarginV, Encoding\n"
         f"Style: Default,{style.font_family},{style.font_size},{primary_col},{primary_col},"
         f"{outline_col},{back_col},-1,0,0,0,100,100,0,0,{border_style},{style.outline_width},0,"
         f"{alignment},40,40,{style.margin_v},1\n\n"
@@ -122,6 +127,7 @@ def generate_ass(cues: list[SubtitleCue], style: SubtitleStyle, max_chars_per_li
         wrapped = wrap_subtitle_lines(cue.text, max_chars_per_line=max_chars_per_line, max_lines=2)
         ass_text = wrapped.replace("{", "(").replace("}", ")").replace("\n", "\\N")
         events.append(
-            f"Dialogue: 0,{_fmt_ass_time(cue.start_sec)},{_fmt_ass_time(cue.end_sec)},Default,,0,0,0,,{ass_text}"
+            f"Dialogue: 0,{_fmt_ass_time(cue.start_sec)},{_fmt_ass_time(cue.end_sec)},"
+            f"Default,,0,0,0,,{ass_text}"
         )
     return header + "\n".join(events) + "\n"

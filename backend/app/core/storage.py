@@ -57,7 +57,9 @@ def head_object(storage_key: str) -> dict:
     try:
         return get_s3_client().head_object(Bucket=s.s3_bucket, Key=storage_key)
     except ClientError as exc:
-        raise AppError("NOT_FOUND", "Uploaded object not found in private storage.", status_code=404) from exc
+        raise AppError(
+            "NOT_FOUND", "Uploaded object not found in private storage.", status_code=404
+        ) from exc
 
 
 def read_leading_bytes(storage_key: str, length: int = 64) -> bytes:
@@ -70,7 +72,9 @@ def read_leading_bytes(storage_key: str, length: int = 64) -> bytes:
         )
         return resp["Body"].read()
     except ClientError as exc:
-        raise AppError("NOT_FOUND", "Cannot read object header from storage.", status_code=404) from exc
+        raise AppError(
+            "NOT_FOUND", "Cannot read object header from storage.", status_code=404
+        ) from exc
 
 
 def download_file_to_path(storage_key: str, dest_path: str) -> None:

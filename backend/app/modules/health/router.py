@@ -1,13 +1,12 @@
 import shutil
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.rate_limit import get_redis
-from app.core.security import CurrentUser, get_current_user
-from app.db.session import get_db
+from app.core.security import CurrentUserDep
+from app.db.session import DbSessionDep
 
 router = APIRouter(tags=["health"])
 
@@ -18,7 +17,7 @@ async def health_live() -> dict:
 
 
 @router.get("/health/ready")
-async def health_ready(db: AsyncSession = Depends(get_db)) -> dict:
+async def health_ready(db: DbSessionDep) -> dict:
     checks: dict[str, str] = {}
     try:
         await db.execute(text("SELECT 1"))
@@ -40,7 +39,7 @@ async def health_ready(db: AsyncSession = Depends(get_db)) -> dict:
 
 
 @router.get("/capabilities")
-async def get_capabilities(_user: CurrentUser = Depends(get_current_user)) -> dict:
+async def get_capabilities(_user: CurrentUserDep) -> dict:
     """Honest report of configured AI & official social API providers."""
     s = get_settings()
     return {
@@ -60,16 +59,23 @@ async def get_capabilities(_user: CurrentUser = Depends(get_current_user)) -> di
             "allow_non_commercial_models": s.allow_non_commercial_models,
         },
         "tts": {
-            "configured": s.tts_provider != "none" or bool(s.cloud_tts_provider and s.cloud_tts_api_key),
-            "provider": s.tts_provider if s.tts_provider != "none" else (s.cloud_tts_provider or "none"),
+            "configured": s.tts_provider != "none"
+            or bool(s.cloud_tts_provider and s.cloud_tts_api_key),
+            "provider": s.tts_provider
+            if s.tts_provider != "none"
+            else (s.cloud_tts_provider or "none"),
         },
         "diarization": {
             "configured": s.diarization_enabled and bool(s.hf_token),
-            "reason": None if (s.diarization_enabled and s.hf_token) else "Enable DIARIZATION_ENABLED and set HF_TOKEN.",
+            "reason": None
+            if (s.diarization_enabled and s.hf_token)
+            else "Enable DIARIZATION_ENABLED and set HF_TOKEN.",
         },
         "separation": {
             "configured": s.separation_enabled,
-            "reason": None if s.separation_enabled else "SEPARATION_ENABLED is false (review Demucs weight terms before enabling).",
+            "reason": None
+            if s.separation_enabled
+            else "SEPARATION_ENABLED is false (review Demucs weight terms before enabling).",
         },
         "social_official_apis": {
             "youtube": s.enable_youtube_official_api and bool(s.youtube_api_key),

@@ -1,16 +1,15 @@
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.exceptions import AppError, ProviderNotConfiguredError
-from app.core.security import CurrentUser, get_current_user
+from app.core.security import CurrentUserDep
 from app.core.storage import create_presigned_get
 from app.db.models import AudioExport, UploadedVideo
-from app.db.session import get_db
+from app.db.session import DbSessionDep
 from app.modules.users.router import get_active_plan_for_user
 
 router = APIRouter(prefix="/audio-exports", tags=["audio"])
@@ -27,22 +26,32 @@ class AudioExportCreate(BaseModel):
 @router.post("", status_code=status.HTTP_202_ACCEPTED)
 async def create_audio_export(
     body: AudioExportCreate,
-    user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DbSessionDep,
 ) -> dict:
     _, plan = await get_active_plan_for_user(db, user)
     if body.format not in plan.allowed_audio_formats:
-        raise AppError("FORBIDDEN", f"Audio format '{body.format}' requires Premium.", status_code=403)
+        raise AppError(
+            "FORBIDDEN", f"Audio format '{body.format}' requires Premium.", status_code=403
+        )
 
     s = get_settings()
     if body.track_type == "separated_vocals" and not s.separation_enabled:
-        raise ProviderNotConfiguredError("Vocal separation (Demucs)", "SEPARATION_ENABLED is false.")
-    if body.track_type == "translated" and (s.asr_provider == "none" or s.translation_provider == "none"):
-        raise ProviderNotConfiguredError("Translated audio pipeline", "ASR/MT/TTS workers are not configured yet.")
+        raise ProviderNotConfiguredError(
+            "Vocal separation (Demucs)", "SEPARATION_ENABLED is false."
+        )
+    if body.track_type == "translated" and (
+        s.asr_provider == "none" or s.translation_provider == "none"
+    ):
+        raise ProviderNotConfiguredError(
+            "Translated audio pipeline", "ASR/MT/TTS workers are not configured yet."
+        )
 
     video = (
         await db.execute(
-            select(UploadedVideo).where(UploadedVideo.id == body.uploaded_video_id, UploadedVideo.user_id == user.id)
+            select(UploadedVideo).where(
+                UploadedVideo.id == body.uploaded_video_id, UploadedVideo.user_id == user.id
+            )
         )
     ).scalar_one_or_none()
     if video is None:
@@ -67,17 +76,24 @@ async def create_audio_export(
     from app.workers.tasks import audio_extract_task
 
     audio_extract_task.delay(str(row.id), str(user.id))
-    return {"export_id": str(row.id), "status": "queued", "format": row.format, "track_type": row.track_type}
+    return {
+        "export_id": str(row.id),
+        "status": "queued",
+        "format": row.format,
+        "track_type": row.track_type,
+    }
 
 
 @router.get("/{export_id}")
 async def get_audio_export(
     export_id: UUID,
-    user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DbSessionDep,
 ) -> dict:
     row = (
-        await db.execute(select(AudioExport).where(AudioExport.id == export_id, AudioExport.user_id == user.id))
+        await db.execute(
+            select(AudioExport).where(AudioExport.id == export_id, AudioExport.user_id == user.id)
+        )
     ).scalar_one_or_none()
     if row is None:
         raise AppError("NOT_FOUND", "Audio export not found.", status_code=404)

@@ -63,7 +63,8 @@ class UploadedVideo(Base, TimestampMixin):
         CheckConstraint("source_type IN ('local_upload', 'authorized_url')", name="ck_uv_src_type"),
         CheckConstraint("file_size_bytes > 0", name="ck_uv_size_pos"),
         CheckConstraint(
-            "upload_status IN ('pending_upload', 'uploaded', 'probing', 'ready', 'failed', 'deleted')",
+            "upload_status IN "
+            "('pending_upload', 'uploaded', 'probing', 'ready', 'failed', 'deleted')",
             name="ck_uv_status",
         ),
         Index("idx_uploaded_videos_user_created", "user_id", "created_at"),

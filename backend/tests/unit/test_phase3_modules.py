@@ -80,7 +80,9 @@ class TestAudioSyncMixer(unittest.TestCase):
         self.assertEqual(build_atempo_filter_chain(2.5), "atempo=2.0,atempo=1.250")
 
     def test_ducking_mix_command_shell_safe_array(self) -> None:
-        cmd = build_dub_mix_with_ducking_command("/tmp/dub.wav", "/tmp/bg.wav", "/tmp/out.wav", -14.0)
+        cmd = build_dub_mix_with_ducking_command(
+            "/tmp/dub.wav", "/tmp/bg.wav", "/tmp/out.wav", -14.0
+        )
         self.assertEqual(cmd[0], "ffmpeg")
         self.assertIn("volume=-14.0dB", " ".join(cmd))
 

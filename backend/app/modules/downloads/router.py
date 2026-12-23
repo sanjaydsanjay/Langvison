@@ -1,19 +1,19 @@
 from datetime import UTC, datetime, timedelta
+from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.exceptions import AppError
 from app.core.rate_limit import rate_limit
-from app.core.security import CurrentUser, get_current_user
+from app.core.security import CurrentUserDep
 from app.core.ssrf import safe_head_with_redirects
 from app.core.storage import create_presigned_get, delete_object
 from app.db.models import DownloadJob, UploadedVideo
-from app.db.session import get_db
+from app.db.session import DbSessionDep
 from app.modules.users.router import get_active_plan_for_user
 
 router = APIRouter(prefix="/downloads", tags=["downloads"])
@@ -58,9 +58,12 @@ def _serialize_download(job: DownloadJob, signed_url: str | None = None) -> dict
 @router.post("/inspect", status_code=status.HTTP_200_OK)
 async def inspect_download_url(
     body: InspectDownloadRequest,
-    user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-    _rl: None = Depends(rate_limit("downloads_inspect", get_settings().rate_limit_download_inspect_rpm)),
+    user: CurrentUserDep,
+    db: DbSessionDep,
+    _rl: Annotated[
+        None,
+        Depends(rate_limit("downloads_inspect", get_settings().rate_limit_download_inspect_rpm)),
+    ],
 ) -> dict:
     """Strictly authorized media only. Never bypasses DRM or platform protections."""
     s = get_settings()
@@ -81,14 +84,21 @@ async def inspect_download_url(
             )
 
     if not s.enable_direct_authorized_url_download:
-        raise AppError("PROVIDER_NOT_CONFIGURED", "Direct authorized URL downloading is disabled.", status_code=503)
+        raise AppError(
+            "PROVIDER_NOT_CONFIGURED",
+            "Direct authorized URL downloading is disabled.",
+            status_code=503,
+        )
 
     final_url, resp = await safe_head_with_redirects(body.source_url)
     content_type = resp.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if content_type not in PERMITTED_VIDEO_CONTENT_TYPES:
         raise AppError(
             code="URL_REJECTED",
-            message=f"URL did not return a permitted direct video media type (got '{content_type or 'unknown'}').",
+            message=(
+                "URL did not return a permitted direct video media type "
+                f"(got '{content_type or 'unknown'}')."
+            ),
             status_code=422,
         )
 
@@ -134,18 +144,24 @@ async def inspect_download_url(
 @router.post("", status_code=status.HTTP_202_ACCEPTED)
 async def start_download(
     body: StartDownloadRequest,
-    user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DbSessionDep,
 ) -> dict:
     job = (
         await db.execute(
-            select(DownloadJob).where(DownloadJob.id == body.download_job_id, DownloadJob.user_id == user.id)
+            select(DownloadJob).where(
+                DownloadJob.id == body.download_job_id, DownloadJob.user_id == user.id
+            )
         )
     ).scalar_one_or_none()
     if job is None:
         raise AppError("NOT_FOUND", "Download job not found.", status_code=404)
     if job.status != "ready_formats":
-        raise AppError("CONFLICT", f"Download job must be in 'ready_formats' state (got '{job.status}').", status_code=409)
+        raise AppError(
+            "CONFLICT",
+            f"Download job must be in 'ready_formats' state (got '{job.status}').",
+            status_code=409,
+        )
 
     job.selected_format_id = body.format_id
     job.selected_quality = body.selected_quality
@@ -160,52 +176,66 @@ async def start_download(
 
 @router.get("")
 async def list_downloads(
+    user: CurrentUserDep,
+    db: DbSessionDep,
     limit: int = Query(default=20, ge=1, le=100),
-    user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
 ) -> dict:
     rows = (
-        await db.execute(
-            select(DownloadJob)
-            .where(DownloadJob.user_id == user.id)
-            .order_by(DownloadJob.created_at.desc())
-            .limit(limit)
+        (
+            await db.execute(
+                select(DownloadJob)
+                .where(DownloadJob.user_id == user.id)
+                .order_by(DownloadJob.created_at.desc())
+                .limit(limit)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     return {"items": [_serialize_download(r) for r in rows], "next_cursor": None, "has_more": False}
 
 
 @router.get("/{download_id}")
 async def get_download(
     download_id: UUID,
-    user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DbSessionDep,
 ) -> dict:
     job = (
-        await db.execute(select(DownloadJob).where(DownloadJob.id == download_id, DownloadJob.user_id == user.id))
+        await db.execute(
+            select(DownloadJob).where(DownloadJob.id == download_id, DownloadJob.user_id == user.id)
+        )
     ).scalar_one_or_none()
     if job is None:
         raise AppError("NOT_FOUND", "Download job not found.", status_code=404)
     signed_url = None
     if job.status == "completed" and job.storage_key:
-        signed_url, _ = create_presigned_get(job.storage_key, job.title or "media.mp4", "attachment")
+        signed_url, _ = create_presigned_get(
+            job.storage_key, job.title or "media.mp4", "attachment"
+        )
     return _serialize_download(job, signed_url)
 
 
 @router.post("/{download_id}/promote-to-upload", status_code=status.HTTP_201_CREATED)
 async def promote_download_to_upload(
     download_id: UUID,
-    user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DbSessionDep,
 ) -> dict:
     """Link a completed authorized download into uploaded_videos for the translation workflow."""
     job = (
-        await db.execute(select(DownloadJob).where(DownloadJob.id == download_id, DownloadJob.user_id == user.id))
+        await db.execute(
+            select(DownloadJob).where(DownloadJob.id == download_id, DownloadJob.user_id == user.id)
+        )
     ).scalar_one_or_none()
     if job is None:
         raise AppError("NOT_FOUND", "Download job not found.", status_code=404)
     if job.status != "completed" or not job.storage_key or not job.file_size_bytes:
-        raise AppError("CONFLICT", "Download must be completed before sending to translation workflow.", status_code=409)
+        raise AppError(
+            "CONFLICT",
+            "Download must be completed before sending to translation workflow.",
+            status_code=409,
+        )
     if job.promoted_upload_id:
         return {"upload_id": str(job.promoted_upload_id), "status": "already_promoted"}
 
@@ -236,11 +266,13 @@ async def promote_download_to_upload(
 @router.delete("/{download_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_download(
     download_id: UUID,
-    user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DbSessionDep,
 ) -> None:
     job = (
-        await db.execute(select(DownloadJob).where(DownloadJob.id == download_id, DownloadJob.user_id == user.id))
+        await db.execute(
+            select(DownloadJob).where(DownloadJob.id == download_id, DownloadJob.user_id == user.id)
+        )
     ).scalar_one_or_none()
     if job is None:
         raise AppError("NOT_FOUND", "Download job not found.", status_code=404)

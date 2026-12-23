@@ -31,7 +31,9 @@ async def job_progress_ws(websocket: WebSocket, job_id: UUID) -> None:
 
     async with AsyncSessionLocal() as db:
         job = (
-            await db.execute(select(VideoJob).where(VideoJob.id == job_id, VideoJob.user_id == user.id))
+            await db.execute(
+                select(VideoJob).where(VideoJob.id == job_id, VideoJob.user_id == user.id)
+            )
         ).scalar_one_or_none()
         if job is None:
             await websocket.close(code=4403)

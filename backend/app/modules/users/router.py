@@ -1,14 +1,14 @@
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppError
-from app.core.security import CurrentUser, get_current_user
+from app.core.security import CurrentUser, CurrentUserDep
 from app.db.models import Language, PlanConfig, Profile, Subscription, UsageRecord
-from app.db.session import get_db
+from app.db.session import DbSessionDep
 
 router = APIRouter(tags=["account"])
 
@@ -21,7 +21,9 @@ class ProfileUpdateRequest(BaseModel):
     onboarding_done: bool | None = None
 
 
-async def get_active_plan_for_user(db: AsyncSession, user: CurrentUser) -> tuple[Subscription | None, PlanConfig]:
+async def get_active_plan_for_user(
+    db: AsyncSession, user: CurrentUser
+) -> tuple[Subscription | None, PlanConfig]:
     sub = (
         await db.execute(
             select(Subscription)
@@ -34,14 +36,18 @@ async def get_active_plan_for_user(db: AsyncSession, user: CurrentUser) -> tuple
         await db.execute(select(PlanConfig).where(PlanConfig.plan_code == plan_code))
     ).scalar_one_or_none()
     if plan is None:
-        raise AppError("INTERNAL_ERROR", f"Missing plan_configs entry for '{plan_code}'.", status_code=500)
+        raise AppError(
+            "INTERNAL_ERROR",
+            f"Missing plan_configs entry for '{plan_code}'.",
+            status_code=500,
+        )
     return sub, plan
 
 
 @router.get("/profile")
 async def get_profile(
-    user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DbSessionDep,
 ) -> dict:
     profile = (await db.execute(select(Profile).where(Profile.id == user.id))).scalar_one_or_none()
     if profile is None:
@@ -64,8 +70,8 @@ async def get_profile(
 @router.patch("/profile")
 async def update_profile(
     body: ProfileUpdateRequest,
-    user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DbSessionDep,
 ) -> dict:
     profile = (await db.execute(select(Profile).where(Profile.id == user.id))).scalar_one_or_none()
     if profile is None:
@@ -74,13 +80,17 @@ async def update_profile(
         setattr(profile, field_name, val)
     await db.commit()
     await db.refresh(profile)
-    return {"id": str(profile.id), "full_name": profile.full_name, "onboarding_done": profile.onboarding_done}
+    return {
+        "id": str(profile.id),
+        "full_name": profile.full_name,
+        "onboarding_done": profile.onboarding_done,
+    }
 
 
 @router.delete("/profile")
 async def request_account_deletion(
-    user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DbSessionDep,
 ) -> dict:
     profile = (await db.execute(select(Profile).where(Profile.id == user.id))).scalar_one_or_none()
     if profile is None:
@@ -92,10 +102,12 @@ async def request_account_deletion(
 
 @router.get("/plans")
 async def list_plans(
-    _user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    _user: CurrentUserDep,
+    db: DbSessionDep,
 ) -> dict:
-    rows = (await db.execute(select(PlanConfig).where(PlanConfig.is_active.is_(True)))).scalars().all()
+    rows = (
+        (await db.execute(select(PlanConfig).where(PlanConfig.is_active.is_(True)))).scalars().all()
+    )
     return {
         "items": [
             {
@@ -124,8 +136,8 @@ async def list_plans(
 
 @router.get("/subscriptions/me")
 async def get_my_subscription(
-    user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DbSessionDep,
 ) -> dict:
     sub, plan = await get_active_plan_for_user(db, user)
     now = datetime.now(UTC)
@@ -134,19 +146,25 @@ async def get_my_subscription(
         "display_name": plan.display_name,
         "status": sub.status if sub else "active",
         "current_period_start": (sub.current_period_start if sub else now).isoformat(),
-        "current_period_end": (sub.current_period_end if sub else now + timedelta(days=30)).isoformat(),
+        "current_period_end": (
+            sub.current_period_end if sub else now + timedelta(days=30)
+        ).isoformat(),
         "provider": sub.provider if sub else "admin_config",
     }
 
 
 @router.get("/usage/summary")
 async def get_usage_summary(
-    user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DbSessionDep,
 ) -> dict:
     sub, plan = await get_active_plan_for_user(db, user)
     now = datetime.now(UTC)
-    p_start = sub.current_period_start if sub else now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    p_start = (
+        sub.current_period_start
+        if sub
+        else now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    )
     p_end = sub.current_period_end if sub else (p_start + timedelta(days=30))
 
     jobs_used = (
@@ -176,7 +194,10 @@ async def get_usage_summary(
         "period_start": p_start.isoformat(),
         "period_end": p_end.isoformat(),
         "jobs": {"used": int(jobs_used), "limit": plan.monthly_job_limit},
-        "processing_minutes": {"used": float(mins_used), "limit": float(plan.monthly_minutes_limit)},
+        "processing_minutes": {
+            "used": float(mins_used),
+            "limit": float(plan.monthly_minutes_limit),
+        },
         "max_upload_size_mb": plan.max_upload_size_mb,
         "allowed_resolutions": plan.allowed_resolutions,
         "allowed_audio_formats": plan.allowed_audio_formats,
@@ -186,9 +207,9 @@ async def get_usage_summary(
 
 @router.get("/languages")
 async def list_languages(
+    _user: CurrentUserDep,
+    db: DbSessionDep,
     capability: str | None = Query(default=None, pattern="^(asr|mt|tts)$"),
-    _user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
 ) -> dict:
     stmt = select(Language).where(Language.is_enabled.is_(True)).order_by(Language.sort_order)
     if capability == "asr":

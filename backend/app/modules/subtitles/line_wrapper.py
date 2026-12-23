@@ -2,7 +2,7 @@ import unicodedata
 
 
 def normalize_caption_text(text: str) -> str:
-    """Normalize Unicode (NFKC) and collapse redundant whitespace without breaking Indic ligatures."""
+    """Normalize Unicode (NFKC) and collapse whitespace without breaking Indic ligatures."""
     cleaned = unicodedata.normalize("NFKC", text)
     return " ".join(cleaned.split())
 
@@ -38,7 +38,9 @@ def wrap_subtitle_lines(text: str, max_chars_per_line: int = 42, max_lines: int 
     return "\n".join(lines[:max_lines])
 
 
-def check_reading_speed_cps(text: str, duration_sec: float, is_indic: bool = False) -> tuple[float, bool]:
+def check_reading_speed_cps(
+    text: str, duration_sec: float, is_indic: bool = False
+) -> tuple[float, bool]:
     """Return (chars_per_sec, is_within_target) for subtitle readability checks."""
     if duration_sec <= 0:
         return (0.0, False)
