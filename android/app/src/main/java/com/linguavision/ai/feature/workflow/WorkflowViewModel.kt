@@ -1,7 +1,20 @@
 package com.linguavision.ai.feature.workflow
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
-import com.linguavision.ai.domain.model.AudioFormat
+import androidx.lifecycle.viewModelScope
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.workDataOf
+import com.linguavision.ai.BuildConfig
+import com.linguavision.ai.core.common.AppResult
+import com.linguavision.ai.core.network.dto.CreateJobRequestDto
+import com.linguavision.ai.core.network.dto.UploadFromUrlRequestDto
+import com.linguavision.ai.core.network.dto.UploadInitRequestDto
+import com.linguavision.ai.core.workers.VideoUploadWorker
+import com.linguavision.ai.data.repository.AuthSessionManager
+import com.linguavision.ai.data.repository.LinguaVisionRepository
 import com.linguavision.ai.domain.model.DevicePreset
 import com.linguavision.ai.domain.model.FitMode
 import com.linguavision.ai.domain.model.JobDraft
@@ -20,11 +33,17 @@ import com.linguavision.ai.domain.usecase.UpscaleCheckResult
 import com.linguavision.ai.domain.usecase.ValidateJobDraftUseCase
 import com.linguavision.ai.domain.usecase.ValidationResult
 import com.linguavision.ai.navigation.LanguagePickerMode
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import java.util.UUID
+import javax.inject.Inject
 
 data class WorkflowUiState(
     val draft: JobDraft = JobDraft(),
@@ -34,32 +53,51 @@ data class WorkflowUiState(
     val upscaleCheck: UpscaleCheckResult = UpscaleCheckResult(false, null),
     val plannedStages: List<String> = emptyList(),
     val lastValidation: ValidationResult = ValidationResult(true),
-    val submittedPreviewJob: JobSummaryItem? = null
+    val submittedPreviewJob: JobSummaryItem? = null,
+    val isSubmitting: Boolean = false,
+    val uploadProgressPercent: Int = 0,
+    val submitStageMessage: String? = null,
+    val submitError: String? = null
 )
 
 /**
- * Shared ViewModel scoped to WorkflowGraph so all 4 optional features stay synchronized
- * across Screens 6-12 without losing user choices.
+ * Shared Hilt ViewModel scoped to WorkflowGraph across Screens 6-12.
+ * Supports real streaming upload + FFprobe polling + estimate + job creation when
+ * authenticated against FastAPI, while keeping UI Preview Mode strictly explicit.
  */
-class WorkflowViewModel : ViewModel() {
+@HiltViewModel
+class WorkflowViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
+    private val repository: LinguaVisionRepository,
+    private val sessionManager: AuthSessionManager
+) : ViewModel() {
 
     private val estimateUpscale = EstimateUpscaleUseCase()
     private val validateJobDraft = ValidateJobDraftUseCase()
     private val buildPlannedStages = BuildPlannedStagesUseCase()
 
     private val _uiState = MutableStateFlow(
-        WorkflowUiState(
-            plannedStages = buildPlannedStages(JobDraft())
-        )
+        WorkflowUiState(plannedStages = buildPlannedStages(JobDraft()))
     )
     val uiState: StateFlow<WorkflowUiState> = _uiState.asStateFlow()
+
+    val canUseLiveBackend: Boolean
+        get() = !BuildConfig.UI_PREVIEW_MODE && sessionManager.hasActiveSession()
+
+    fun syncActivePlan(plan: PlanConfig) {
+        _uiState.update { it.copy(activePlan = plan) }
+    }
 
     fun resetDraft() {
         val fresh = JobDraft()
         _uiState.value = WorkflowUiState(
-            draft = fresh,
+            activePlan = _uiState.value.activePlan,
             plannedStages = buildPlannedStages(fresh)
         )
+    }
+
+    fun clearSubmitError() {
+        _uiState.update { it.copy(submitError = null) }
     }
 
     fun selectLocalMedia(media: VideoMetadataPreview) {
@@ -97,7 +135,7 @@ class WorkflowViewModel : ViewModel() {
             fps = 30,
             detectedLangCode = null,
             detectedLangConfidence = null,
-            isPreviewPlaceholder = true
+            isPreviewPlaceholder = false
         )
         selectLocalMedia(media)
         return true
@@ -166,6 +204,9 @@ class WorkflowViewModel : ViewModel() {
     fun updateSubtitleColor(colorHex: Long) = updateDraft { it.copy(subtitleStyle = it.subtitleStyle.copy(textColorHex = colorHex)) }
     fun toggleSubtitleOutline(enabled: Boolean) = updateDraft { it.copy(subtitleStyle = it.subtitleStyle.copy(outlineEnabled = enabled)) }
 
+    /**
+     * Explicit UI Preview Mode job builder (never claims backend execution succeeded).
+     */
     fun buildPreviewJobIfValid(): JobSummaryItem? {
         val current = _uiState.value
         val validation = validateJobDraft(current.draft, current.activePlan)
@@ -184,12 +225,225 @@ class WorkflowViewModel : ViewModel() {
             deviceLabel = if (d.enableDeviceOptimization) "${d.devicePreset.label} (${d.fitMode.label})" else "Original",
             status = JobStatus.PREVIEW_READY,
             progressPercent = 0f,
-            stageMessage = "UI Preview Mode — Backend workers (Phase 2/3) are not connected yet. No fake AI run started.",
-            createdLabel = "Just configured",
+            stageMessage = "UI Preview Mode — No live backend job was submitted.",
+            createdLabel = "Preview only",
             isPreviewData = true
         )
         _uiState.update { it.copy(lastValidation = validation, submittedPreviewJob = job) }
         return job
+    }
+
+    /**
+     * Executes the real FastAPI + RustFS + Celery upload/estimate/create flow.
+     * Surfaces honest errors on auth, network, entitlement, or unconfigured AI providers.
+     */
+    fun submitRealVideoJob(onJobCreated: (String) -> Unit) {
+        if (_uiState.value.isSubmitting) return
+        val current = _uiState.value
+        val validation = validateJobDraft(current.draft, current.activePlan)
+        if (!validation.isValid) {
+            _uiState.update { it.copy(lastValidation = validation) }
+            return
+        }
+        if (BuildConfig.UI_PREVIEW_MODE || !sessionManager.hasActiveSession()) {
+            _uiState.update {
+                it.copy(
+                    submitError = "Real backend submission requires UI_PREVIEW_MODE=false and an active Supabase Auth session."
+                )
+            }
+            return
+        }
+        val media = current.draft.media ?: return
+        if (media.isPreviewPlaceholder || media.sourceUri.isBlank()) {
+            _uiState.update {
+                it.copy(submitError = "Select a real video file or authorized URL (not demo placeholder metadata).")
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isSubmitting = true,
+                    uploadProgressPercent = 0,
+                    submitStageMessage = "Preparing upload...",
+                    submitError = null
+                )
+            }
+
+            val uploadId = if (media.sourceType == "authorized_url") {
+                ingestFromAuthorizedUrl(media)
+            } else {
+                uploadLocalFileViaWorker(media)
+            } ?: run {
+                _uiState.update { it.copy(isSubmitting = false) }
+                return@launch
+            }
+
+            val ready = awaitUploadReady(uploadId)
+            if (!ready) {
+                _uiState.update { it.copy(isSubmitting = false) }
+                return@launch
+            }
+
+            val d = _uiState.value.draft
+            val request = CreateJobRequestDto(
+                uploadedVideoId = uploadId,
+                enableVoiceTranslation = d.enableVoiceTranslation,
+                targetVoiceLang = if (d.enableVoiceTranslation) d.targetVoiceLang else null,
+                enableSubtitles = d.enableSubtitles,
+                targetSubtitleLang = if (d.enableSubtitles) d.targetSubtitleLang else null,
+                subtitleMode = when (d.subtitleMode) {
+                    SubtitleMode.SOFT -> "soft"
+                    SubtitleMode.HARDCODED -> "hardcoded"
+                    SubtitleMode.BOTH -> "both"
+                },
+                subtitleFormats = d.subtitleFormats.map { it.ext }.ifEmpty { listOf("srt") },
+                enableQualityConversion = d.enableQualityConversion,
+                targetQuality = if (d.enableQualityConversion) d.targetQuality.label.substringBefore(" ") else null,
+                enableDeviceOptimization = d.enableDeviceOptimization,
+                devicePreset = if (d.enableDeviceOptimization) d.devicePreset.name.lowercase() else null,
+                targetWidth = if (d.devicePreset == DevicePreset.CUSTOM) d.customWidth.toIntOrNull() else null,
+                targetHeight = if (d.devicePreset == DevicePreset.CUSTOM) d.customHeight.toIntOrNull() else null,
+                fitMode = if (d.fitMode == FitMode.CROP) "crop" else "fit"
+            )
+
+            _uiState.update { it.copy(submitStageMessage = "Validating execution plan...") }
+            when (val est = repository.estimateJob(request)) {
+                is AppResult.Success -> _uiState.update {
+                    it.copy(
+                        upscaleCheck = UpscaleCheckResult(est.data.isUpscale, est.data.upscaleWarning),
+                        plannedStages = est.data.plannedStages
+                    )
+                }
+                is AppResult.Error -> {
+                    _uiState.update { it.copy(isSubmitting = false, submitError = est.error.message) }
+                    return@launch
+                }
+            }
+
+            _uiState.update { it.copy(submitStageMessage = "Creating processing job...") }
+            when (val created = repository.createJob(request, UUID.randomUUID().toString())) {
+                is AppResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            isSubmitting = false,
+                            uploadProgressPercent = 100,
+                            submitStageMessage = null
+                        )
+                    }
+                    onJobCreated(created.data.id)
+                }
+                is AppResult.Error -> {
+                    _uiState.update { it.copy(isSubmitting = false, submitError = created.error.message) }
+                }
+            }
+        }
+    }
+
+    private suspend fun ingestFromAuthorizedUrl(media: VideoMetadataPreview): String? {
+        _uiState.update { it.copy(submitStageMessage = "Validating authorized URL...") }
+        return when (
+            val res = repository.uploadFromUrl(
+                UploadFromUrlRequestDto(
+                    sourceUrl = media.sourceUri,
+                    originalFilename = media.displayName
+                )
+            )
+        ) {
+            is AppResult.Success -> res.data.uploadId
+            is AppResult.Error -> {
+                _uiState.update { it.copy(submitError = res.error.message) }
+                null
+            }
+        }
+    }
+
+    private suspend fun uploadLocalFileViaWorker(media: VideoMetadataPreview): String? {
+        val sizeBytes = if (media.fileSizeBytes > 0L) media.fileSizeBytes else (media.fileSizeMb * 1024 * 1024).toLong()
+        if (sizeBytes <= 0L) {
+            _uiState.update { it.copy(submitError = "Could not determine selected video file size.") }
+            return null
+        }
+        val normalizedMime = media.mimeType.lowercase().ifBlank { "video/mp4" }
+        _uiState.update { it.copy(submitStageMessage = "Requesting secure upload slot...") }
+        val init = when (
+            val res = repository.initUpload(
+                UploadInitRequestDto(
+                    originalFilename = media.displayName,
+                    mimeType = normalizedMime,
+                    fileSizeBytes = sizeBytes
+                )
+            )
+        ) {
+            is AppResult.Success -> res.data
+            is AppResult.Error -> {
+                _uiState.update { it.copy(submitError = res.error.message) }
+                return null
+            }
+        }
+
+        _uiState.update { it.copy(submitStageMessage = "Uploading video stream...") }
+        val request = OneTimeWorkRequestBuilder<VideoUploadWorker>()
+            .setInputData(
+                workDataOf(
+                    VideoUploadWorker.KEY_PUT_URL to init.putUrl,
+                    VideoUploadWorker.KEY_VIDEO_URI to media.sourceUri,
+                    VideoUploadWorker.KEY_MIME_TYPE to normalizedMime,
+                    VideoUploadWorker.KEY_SIZE_BYTES to sizeBytes
+                )
+            )
+            .build()
+        val wm = WorkManager.getInstance(appContext)
+        wm.enqueue(request)
+
+        val finalInfo = wm.getWorkInfoByIdFlow(request.id).first { info ->
+            if (info != null) {
+                val pct = info.progress.getInt(VideoUploadWorker.KEY_PROGRESS, _uiState.value.uploadProgressPercent)
+                _uiState.update { it.copy(uploadProgressPercent = pct) }
+            }
+            info != null && info.state.isFinished
+        }
+        if (finalInfo?.state != WorkInfo.State.SUCCEEDED) {
+            val err = finalInfo?.outputData?.getString(VideoUploadWorker.KEY_ERROR) ?: "Streaming upload failed."
+            _uiState.update { it.copy(submitError = err) }
+            return null
+        }
+
+        _uiState.update { it.copy(uploadProgressPercent = 100, submitStageMessage = "Verifying uploaded file...") }
+        return when (val done = repository.completeUpload(init.uploadId)) {
+            is AppResult.Success -> done.data.uploadId
+            is AppResult.Error -> {
+                _uiState.update { it.copy(submitError = done.error.message) }
+                null
+            }
+        }
+    }
+
+    private suspend fun awaitUploadReady(uploadId: String): Boolean {
+        _uiState.update { it.copy(submitStageMessage = "Running FFprobe metadata check...") }
+        repeat(40) {
+            when (val res = repository.getUpload(uploadId)) {
+                is AppResult.Success -> {
+                    when (res.data.uploadStatus) {
+                        "ready" -> return true
+                        "failed" -> {
+                            _uiState.update {
+                                it.copy(submitError = res.data.errorMessage ?: "Video validation failed.")
+                            }
+                            return false
+                        }
+                    }
+                }
+                is AppResult.Error -> {
+                    _uiState.update { it.copy(submitError = res.error.message) }
+                    return false
+                }
+            }
+            delay(1_500L)
+        }
+        _uiState.update { it.copy(submitError = "Timed out waiting for FFprobe metadata extraction.") }
+        return false
     }
 
     private fun updateDraft(transform: (JobDraft) -> JobDraft) {
@@ -205,7 +459,8 @@ class WorkflowViewModel : ViewModel() {
                 draft = updated,
                 upscaleCheck = upscale,
                 plannedStages = buildPlannedStages(updated),
-                lastValidation = ValidationResult(true)
+                lastValidation = ValidationResult(true),
+                submitError = null
             )
         }
     }

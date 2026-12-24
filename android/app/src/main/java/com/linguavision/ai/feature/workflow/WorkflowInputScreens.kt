@@ -98,7 +98,8 @@ fun VideoUploadScreen(
                     heightPx = 720,
                     fps = 30,
                     detectedLangCode = null,
-                    isPreviewPlaceholder = true
+                    isPreviewPlaceholder = sizeBytes <= 0L,
+                    fileSizeBytes = sizeBytes
                 )
             )
         }

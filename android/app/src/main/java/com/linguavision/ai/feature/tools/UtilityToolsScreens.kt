@@ -1,6 +1,7 @@
 package com.linguavision.ai.feature.tools
 
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -16,10 +17,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.FilterChip
@@ -28,16 +31,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.linguavision.ai.core.designsystem.components.GlassCard
 import com.linguavision.ai.core.designsystem.components.GradientPrimaryButton
 import com.linguavision.ai.core.designsystem.components.PremiumLockChip
 import com.linguavision.ai.core.designsystem.components.PreviewModeBanner
+import com.linguavision.ai.core.designsystem.components.SecondaryOutlineButton
 import com.linguavision.ai.core.designsystem.components.StatusPill
 import com.linguavision.ai.core.designsystem.components.TopBarWithBack
 import com.linguavision.ai.core.designsystem.theme.AccentCyan
@@ -47,25 +53,49 @@ import com.linguavision.ai.core.designsystem.theme.StatusError
 import com.linguavision.ai.core.designsystem.theme.StatusWarning
 import com.linguavision.ai.domain.model.AudioFormat
 import com.linguavision.ai.domain.model.AudioTrackType
+import com.linguavision.ai.domain.model.PlanConfig
 import com.linguavision.ai.domain.model.SocialPlatform
+import com.linguavision.ai.domain.repository.PreviewCatalog
 import com.linguavision.ai.feature.entry.LinguaTextField
 
 // Screen 17: Audio Extraction
 @Composable
 fun AudioExtractionScreen(
+    activePlan: PlanConfig = PreviewCatalog.freePlan,
+    uiState: AudioToolUiState = AudioToolUiState(),
+    isLiveReady: Boolean = false,
+    onExtract: (String, String, String, Long, AudioTrackType, String?, AudioFormat) -> Unit = { _, _, _, _, _, _, _ -> },
+    onSaveAudio: () -> Unit = {},
+    onClearMessages: () -> Unit = {},
     onBack: () -> Unit,
     onOpenSubscription: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    var selectedUri by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedFileName by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedMime by rememberSaveable { mutableStateOf("video/mp4") }
+    var selectedSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
     var trackType by rememberSaveable { mutableStateOf(AudioTrackType.ORIGINAL) }
     var selectedFormat by rememberSaveable { mutableStateOf(AudioFormat.MP3) }
     var targetLang by rememberSaveable { mutableStateOf("kn") }
-    var statusMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
-            selectedFileName = uri.lastPathSegment?.substringAfterLast('/') ?: "selected_video.mp4"
-            statusMessage = null
+            var name = uri.lastPathSegment?.substringAfterLast('/') ?: "selected_video.mp4"
+            var size = 0L
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (cursor.moveToFirst()) {
+                    if (nameIdx >= 0) name = cursor.getString(nameIdx) ?: name
+                    if (sizeIdx >= 0) size = cursor.getLong(sizeIdx)
+                }
+            }
+            selectedUri = uri.toString()
+            selectedFileName = name
+            selectedMime = context.contentResolver.getType(uri) ?: "video/mp4"
+            selectedSizeBytes = size
+            onClearMessages()
         }
     }
 
@@ -84,8 +114,10 @@ fun AudioExtractionScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item {
-                PreviewModeBanner("UI Preview Mode — Real FFmpeg & Demucs extraction run on the backend in Phases 2/3.")
+            if (!isLiveReady) {
+                item {
+                    PreviewModeBanner("UI Preview Mode — Sign in with Supabase Auth and disable UI_PREVIEW_MODE to run live FFmpeg extraction.")
+                }
             }
             item {
                 GlassCard(onClick = { picker.launch(arrayOf("video/*")) }) {
@@ -107,7 +139,7 @@ fun AudioExtractionScreen(
                     AudioTrackType.entries.forEach { option ->
                         GlassCard(
                             selected = trackType == option,
-                            onClick = { trackType = option; statusMessage = null }
+                            onClick = { trackType = option; onClearMessages() }
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -145,10 +177,11 @@ fun AudioExtractionScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     AudioFormat.entries.forEach { fmt ->
+                        val allowed = fmt in activePlan.allowedAudioFormats
                         FilterChip(
                             selected = selectedFormat == fmt,
                             onClick = {
-                                if (!fmt.isStandard) {
+                                if (!allowed) {
                                     onOpenSubscription("${fmt.label} audio export")
                                 } else {
                                     selectedFormat = fmt
@@ -157,7 +190,7 @@ fun AudioExtractionScreen(
                             label = {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(fmt.label)
-                                    if (!fmt.isStandard) {
+                                    if (!allowed) {
                                         Spacer(Modifier.width(4.dp))
                                         Text("★", color = AccentCyanBright)
                                     }
@@ -167,23 +200,51 @@ fun AudioExtractionScreen(
                     }
                 }
             }
-            if (statusMessage != null) {
+            if (!uiState.errorMessage.isNullOrBlank()) {
                 item {
                     GlassCard {
-                        Text(statusMessage!!, style = MaterialTheme.typography.bodyMedium)
+                        Text(uiState.errorMessage, style = MaterialTheme.typography.bodyMedium, color = StatusError)
+                    }
+                }
+            }
+            if (!uiState.statusMessage.isNullOrBlank()) {
+                item {
+                    GlassCard {
+                        Text(uiState.statusMessage, style = MaterialTheme.typography.bodyMedium, color = AccentCyanBright)
                     }
                 }
             }
             item {
                 GradientPrimaryButton(
-                    text = "Extract ${selectedFormat.label} (Preview)",
-                    enabled = selectedFileName != null,
+                    text = when {
+                        uiState.isBusy -> "Working..."
+                        isLiveReady -> "Extract ${selectedFormat.label}"
+                        else -> "Extract ${selectedFormat.label} (Preview)"
+                    },
+                    enabled = selectedUri != null && !uiState.isBusy,
                     onClick = {
-                        statusMessage = "Configured: ${trackType.label} → ${selectedFormat.label}. " +
-                            "Real FFmpeg/Demucs execution connects in Phase 2/3."
+                        onExtract(
+                            selectedUri.orEmpty(),
+                            selectedFileName ?: "video.mp4",
+                            selectedMime,
+                            selectedSizeBytes,
+                            trackType,
+                            targetLang,
+                            selectedFormat
+                        )
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
+            if (uiState.exportResult?.downloadUrl != null) {
+                item {
+                    SecondaryOutlineButton(
+                        text = "Save ${uiState.exportResult.format.uppercase()} to Device",
+                        enabled = !uiState.isBusy,
+                        onClick = onSaveAudio,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }
@@ -192,13 +253,16 @@ fun AudioExtractionScreen(
 // Screen 18: Social Media Video Downloader (Authorized Sources Only)
 @Composable
 fun SocialDownloaderScreen(
+    uiState: DownloaderToolUiState = DownloaderToolUiState(),
+    isLiveReady: Boolean = false,
+    onInspect: (SocialPlatform, String) -> Unit = { _, _ -> },
+    onStartDownload: (String, String) -> Unit = { _, _ -> },
+    onSaveToDevice: () -> Unit = {},
     onBack: () -> Unit,
     onSendToWorkflow: () -> Unit
 ) {
     var platform by rememberSaveable { mutableStateOf(SocialPlatform.DIRECT) }
     var urlText by rememberSaveable { mutableStateOf("") }
-    var feedbackMsg by rememberSaveable { mutableStateOf<String?>(null) }
-    var isError by rememberSaveable { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -240,7 +304,7 @@ fun SocialDownloaderScreen(
                     SocialPlatform.entries.forEach { p ->
                         FilterChip(
                             selected = platform == p,
-                            onClick = { platform = p; feedbackMsg = null },
+                            onClick = { platform = p },
                             label = { Text(p.label) }
                         )
                     }
@@ -253,40 +317,63 @@ fun SocialDownloaderScreen(
                 Spacer(Modifier.height(8.dp))
                 LinguaTextField(
                     value = urlText,
-                    onValueChange = { urlText = it; feedbackMsg = null; isError = false },
+                    onValueChange = { urlText = it },
                     label = "https://...",
                     leadingIcon = Icons.Rounded.Link
                 )
             }
             item {
                 GradientPrimaryButton(
-                    text = "Validate URL & Check Formats (Preview)",
-                    leadingIcon = Icons.Rounded.CloudDownload,
-                    onClick = {
-                        val trimmed = urlText.trim()
-                        if (!trimmed.startsWith("https://") && !trimmed.startsWith("http://")) {
-                            isError = true
-                            feedbackMsg = "Enter a valid HTTP/HTTPS URL."
-                        } else if (platform != SocialPlatform.DIRECT) {
-                            isError = false
-                            feedbackMsg = "${platform.label} official API adapter is not configured yet. " +
-                                "Protected platform URLs are rejected server-side. Configure official OAuth/API credentials in backend Phase 2."
-                        } else {
-                            isError = false
-                            feedbackMsg = "URL syntax valid. Server-side SSRF check & format inspection connect in Phase 2 (worker-downloads)."
-                        }
+                    text = when {
+                        uiState.isBusy -> "Checking..."
+                        isLiveReady -> "Validate URL & Check Formats"
+                        else -> "Validate URL & Check Formats (Preview)"
                     },
+                    enabled = !uiState.isBusy,
+                    leadingIcon = Icons.Rounded.CloudDownload,
+                    onClick = { onInspect(platform, urlText) },
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-            if (feedbackMsg != null) {
+            if (uiState.inspected != null) {
+                items(uiState.inspected.formats) { fmt ->
+                    GlassCard(onClick = { onStartDownload(fmt.formatId, fmt.quality) }) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("${fmt.quality} · ${fmt.container.uppercase()}", style = MaterialTheme.typography.titleMedium)
+                                Text(fmt.formatId, style = MaterialTheme.typography.labelSmall)
+                            }
+                            StatusPill("Download", color = AccentCyan)
+                        }
+                    }
+                }
+            }
+            if (uiState.activeJob?.downloadUrl != null) {
+                item {
+                    GradientPrimaryButton(
+                        text = "Save Downloaded Video to Device",
+                        enabled = !uiState.isBusy,
+                        leadingIcon = Icons.Rounded.Download,
+                        onClick = onSaveToDevice,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+            if (!uiState.errorMessage.isNullOrBlank()) {
                 item {
                     GlassCard {
-                        Text(
-                            text = feedbackMsg!!,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (isError) StatusError else AccentCyanBright
-                        )
+                        Text(uiState.errorMessage, style = MaterialTheme.typography.bodyMedium, color = StatusError)
+                    }
+                }
+            }
+            if (!uiState.statusMessage.isNullOrBlank()) {
+                item {
+                    GlassCard {
+                        Text(uiState.statusMessage, style = MaterialTheme.typography.bodyMedium, color = AccentCyanBright)
                     }
                 }
             }

@@ -23,8 +23,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.HourglassEmpty
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +42,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.linguavision.ai.core.designsystem.components.GlassCard
@@ -206,15 +210,19 @@ fun ProcessingStatusScreen(
     }
 }
 
-// Screen 14: Video Preview (Real Media3 ExoPlayer surface when mediaUrl is supplied)
+// Screen 14: Video Preview (Real Media3 ExoPlayer surface bound to signed backend output URL)
 @Composable
 fun VideoPreviewScreen(
     jobId: String,
-    mediaUrl: String? = null,
+    previewState: VideoPreviewUiState = VideoPreviewUiState(),
+    onRefreshUrl: () -> Unit = {},
+    onPlaybackError: (String) -> Unit = {},
+    onSaveToDevice: () -> Unit = {},
     onBack: () -> Unit,
     onOpenDownloads: () -> Unit
 ) {
     val context = LocalContext.current
+    val mediaUrl = previewState.playbackUrl
 
     Column(
         modifier = Modifier
@@ -235,51 +243,125 @@ fun VideoPreviewScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                if (!mediaUrl.isNullOrBlank()) {
-                    val exoPlayer = remember(mediaUrl) {
-                        ExoPlayer.Builder(context).build().apply {
-                            setMediaItem(MediaItem.fromUri(mediaUrl))
-                            prepare()
-                            playWhenReady = false
+                when {
+                    previewState.isLoading -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Color(0xFF050811)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(color = AccentCyanBright)
                         }
                     }
-                    DisposableEffect(exoPlayer) {
-                        onDispose { exoPlayer.release() }
-                    }
-                    AndroidView(
-                        factory = { ctx ->
-                            PlayerView(ctx).apply {
-                                player = exoPlayer
-                                useController = true
+                    !mediaUrl.isNullOrBlank() -> {
+                        val exoPlayer = remember(mediaUrl) {
+                            ExoPlayer.Builder(context).build().apply {
+                                setMediaItem(MediaItem.fromUri(mediaUrl))
+                                prepare()
+                                playWhenReady = false
                             }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(16f / 9f)
-                            .clip(RoundedCornerShape(20.dp))
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(16f / 9f)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Color(0xFF050811))
-                            .border(1.dp, NavySurfaceBorder, RoundedCornerShape(20.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(Icons.Rounded.PlayArrow, null, tint = AccentCyanBright, modifier = Modifier.size(56.dp))
-                            Spacer(Modifier.height(6.dp))
-                            Text("Media3 ExoPlayer Ready", style = MaterialTheme.typography.titleMedium)
-                            Text("Streams signed output URL once backend renders video", style = MaterialTheme.typography.labelSmall)
+                        }
+                        DisposableEffect(exoPlayer) {
+                            val listener = object : Player.Listener {
+                                override fun onPlayerError(error: PlaybackException) {
+                                    onPlaybackError(error.errorCodeName)
+                                }
+                            }
+                            exoPlayer.addListener(listener)
+                            onDispose {
+                                exoPlayer.removeListener(listener)
+                                exoPlayer.release()
+                            }
+                        }
+                        AndroidView(
+                            factory = { ctx ->
+                                PlayerView(ctx).apply {
+                                    player = exoPlayer
+                                    useController = true
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(20.dp))
+                        )
+                    }
+                    else -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Color(0xFF050811))
+                                .border(1.dp, NavySurfaceBorder, RoundedCornerShape(20.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(Icons.Rounded.PlayArrow, null, tint = AccentCyanBright, modifier = Modifier.size(56.dp))
+                                Spacer(Modifier.height(6.dp))
+                                Text("Media3 ExoPlayer Ready", style = MaterialTheme.typography.titleMedium)
+                                Text("Streams signed output URL once backend renders video", style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
                 }
             }
-            if (mediaUrl.isNullOrBlank()) {
+            if (previewState.isPreviewMode) {
                 item {
-                    PreviewModeBanner("UI Preview Mode — No generated video URL exists yet. Audio track & subtitle switchers activate automatically when playing real outputs.")
+                    PreviewModeBanner("UI Preview Mode — No generated video URL exists yet. Connect FastAPI + Auth to stream real outputs.")
+                }
+            }
+            if (!previewState.errorMessage.isNullOrBlank()) {
+                item {
+                    GlassCard {
+                        Text(previewState.errorMessage, style = MaterialTheme.typography.bodyMedium)
+                        if (previewState.output != null) {
+                            Spacer(Modifier.height(8.dp))
+                            SecondaryOutlineButton(
+                                text = "Refresh Signed Link",
+                                onClick = onRefreshUrl,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
+            if (previewState.output != null) {
+                val out = previewState.output
+                item {
+                    GlassCard {
+                        Text("Output Metadata", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "${out.width}×${out.height} · ${out.videoCodec} / ${out.audioCodec ?: "none"} · ${out.containerFormat.uppercase()}\n" +
+                                "Video copied: ${out.videoWasCopied} · Audio copied: ${out.audioWasCopied}",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
+            if (previewState.isDownloading || !previewState.downloadMessage.isNullOrBlank()) {
+                item {
+                    GlassCard {
+                        if (previewState.isDownloading) {
+                            LinearProgressIndicator(
+                                progress = { (previewState.downloadProgressPercent / 100f).coerceIn(0f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(999.dp)),
+                                color = AccentCyan
+                            )
+                            Spacer(Modifier.height(6.dp))
+                        }
+                        Text(
+                            previewState.downloadMessage ?: "Downloading (${previewState.downloadProgressPercent}%)...",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
                 }
             }
             item {
@@ -295,13 +377,19 @@ fun VideoPreviewScreen(
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     GradientPrimaryButton(
-                        text = "Downloads",
+                        text = if (previewState.output != null) "Save Video" else "Downloads",
                         leadingIcon = Icons.Rounded.Download,
-                        onClick = onOpenDownloads,
+                        enabled = !previewState.isDownloading,
+                        onClick = {
+                            if (previewState.output != null) onSaveToDevice() else onOpenDownloads()
+                        },
                         modifier = Modifier.weight(1f)
                     )
-                    GlassCard(onClick = {}, contentPadding = 15.dp) {
-                        Icon(Icons.Rounded.Subtitles, contentDescription = "Subtitles", tint = AccentCyanBright)
+                    GlassCard(onClick = onRefreshUrl, contentPadding = 15.dp) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh URL", tint = AccentCyanBright)
+                    }
+                    GlassCard(onClick = onOpenDownloads, contentPadding = 15.dp) {
+                        Icon(Icons.Rounded.Subtitles, contentDescription = "Downloads", tint = AccentCyanBright)
                     }
                     GlassCard(onClick = {}, contentPadding = 15.dp) {
                         Icon(Icons.Rounded.Share, contentDescription = "Share", tint = AccentCyanBright)

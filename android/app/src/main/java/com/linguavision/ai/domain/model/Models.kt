@@ -141,7 +141,8 @@ data class VideoMetadataPreview(
     val fps: Int,
     val detectedLangCode: String? = null,
     val detectedLangConfidence: Float? = null,
-    val isPreviewPlaceholder: Boolean = true
+    val isPreviewPlaceholder: Boolean = true,
+    val fileSizeBytes: Long = 0L
 )
 
 data class JobDraft(

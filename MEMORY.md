@@ -262,5 +262,23 @@ Completed the next vertical slice across both Android Kotlin and Python backend:
   - Noted non-blocking backlog: mid-FFmpeg `cancel_requested` polling inside `_run_cmd`, atomic PostgreSQL quota reservation in `POST /jobs`, and 32+ byte JWT secret / JWKS ES256 for staging/prod.
 - **Uncommitted Changes:** Held locally awaiting user approval (no commit/push, no AI model integration started).
 
+### 2026-12-24 — Phase 5 Finalization: `worker-media` Rebuilt, Live Regression & Full Android Integration
+- **Track A (Commit `5b2e40d`):** Committed & pushed all 8 accumulated RustFS / `worker-media` Dockerfile / `alembic.ini` / `tasks.py` fixes cleanly to `origin/main` (zero secrets).
+- **Track B (`worker-media` Rebuilt & Live-Verified):**
+  - Container `74d645633045` (`sha256:a6a8f9b84e6a...`) → `b12d4b54c3bf` (`sha256:2c62ca1e0763...`) in `13s` via BuildKit cache.
+  - Exact IANA MIME types verified live via signed GET + FFprobe: `MP3` (`audio/mpeg`), `WAV` (`audio/wav`), `M4A` (`audio/mp4`), `AAC` (`audio/aac`).
+  - `cleanup_orphaned_uploads_task()` verified live: deleted both RustFS blob (`object_deleted=True`) and stale `pending_upload` DB row (`db_row_deleted=True`).
+- **Track C (Android Real Backend Integration):**
+  - `Models.kt`: added `fileSizeBytes: Long = 0L` on `VideoMetadataPreview`.
+  - `MediaTransferWorkers.kt`: shared `StorageTransferHttp.client` (30s connect, 5m read/write, retry) + Hilt `WorkerDatabaseEntryPoint` persisting downloaded metadata into Room `DownloadDao` (`CachedDownloadEntity`).
+  - `WorkflowViewModel.kt`: upgraded to `@HiltViewModel` with real `submitRealVideoJob()` (`initUpload` → `VideoUploadWorker` streaming progress → `completeUpload` → FFprobe poll → `estimateJob` → `createJob`, plus `uploadFromUrl` path), preserving explicit Preview Mode when `UI_PREVIEW_MODE || !hasActiveSession()`.
+  - `VideoPreviewViewModel.kt` (new) + `JobScreens.kt`: real `listOutputVideos()`, `getVideoSignedUrl()` refresh on expired playback URL (`Player.Listener.onPlayerError`), and `MediaDownloadWorker` save flow.
+  - `ToolsViewModel.kt` (new) + `UtilityToolsScreens.kt`: Screen 17 (`AudioExtractionScreen` w/ plan entitlements + `createAudioExport` + save) and Screen 18 (`SocialDownloaderScreen` w/ `inspectDownload` + `startDownload` + save).
+  - `WorkflowInputScreens.kt`, `WorkflowSettingsScreens.kt`, `AppNavHost.kt`: wired `hiltViewModel(parent)` for `WorkflowGraph`, real upload progress/error UI, live CTA toggle, and `VideoPreviewViewModel` / `ToolsViewModel`.
+- **Track E (Backend Security Regression Live):**
+  - `CROSS_USER_JOB_ISOLATION` (`404/404/404`), `DELETE_ACTIVE_JOB_GUARD` (`409`), `WS_BAD_JWT_CLOSE_4401`, `WS_CROSS_USER_CLOSE_4403`, `QUEUED_CANCEL_AND_DELETE` (`200 cancelled → 204 deleted`), and `44/44` unit tests inside `infra-api-1` → **ALL PASS**.
+  - Known remaining non-blocking items: mid-FFmpeg cancellation inside `_run_cmd`, atomic PostgreSQL quota reservation, 32+ byte JWT secret / JWKS ES256 for staging/prod, and local Android emulator/device testing (JDK/SDK absent locally).
+
 ## Next Step
-- Await user approval to commit & push accumulated verified local changes (RustFS + Phase 5C + Phase 5D `tasks.py`), complete remaining Android live-flow wiring (`WorkflowViewModel`, `VideoPreviewScreen` signed URL, Screen 17/18) + emulator testing when Android Studio is installed, and confirm explicit approval before starting Phase 6 AI model integration.
+- Verify GitHub Actions CI run for the Phase 5 Finalization Android commit compiles all Kotlin/Hilt/Room/WorkManager/Media3 code and passes all JUnit tests + Debug APK build.
+- Complete Phase 5 final report and **STOP** — do not begin Phase 6 AI model integration until user explicitly approves.

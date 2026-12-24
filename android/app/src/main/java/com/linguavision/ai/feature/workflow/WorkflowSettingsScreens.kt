@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -459,9 +460,10 @@ fun DeviceOptimizationScreen(
 fun SubtitleCustomizationScreen(
     uiState: WorkflowUiState,
     vm: WorkflowViewModel,
+    isLiveBackend: Boolean = false,
     onPickSubtitleLanguage: () -> Unit,
     onOpenSubscription: (String) -> Unit,
-    onSubmitPreviewJob: () -> Unit,
+    onSubmitJob: () -> Unit,
     onBack: () -> Unit
 ) {
     val draft = uiState.draft
@@ -664,12 +666,45 @@ fun SubtitleCustomizationScreen(
                     }
                 }
             }
+            if (uiState.isSubmitting) {
+                item {
+                    GlassCard(selected = true) {
+                        Text(
+                            uiState.submitStageMessage ?: "Submitting video job...",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = { (uiState.uploadProgressPercent / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(999.dp)),
+                            color = AccentCyan
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text("${uiState.uploadProgressPercent}%", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+            if (!uiState.submitError.isNullOrBlank()) {
+                item {
+                    GlassCard {
+                        Text(uiState.submitError, style = MaterialTheme.typography.bodyMedium, color = StatusError)
+                    }
+                }
+            }
         }
 
         Column(modifier = Modifier.padding(16.dp)) {
             GradientPrimaryButton(
-                text = "Generate Final Video (Preview Status)",
-                onClick = onSubmitPreviewJob,
+                text = when {
+                    uiState.isSubmitting -> "Uploading & Creating Job..."
+                    isLiveBackend -> "Generate Final Video"
+                    else -> "Generate Final Video (Preview Status)"
+                },
+                enabled = !uiState.isSubmitting,
+                onClick = onSubmitJob,
                 modifier = Modifier.fillMaxWidth()
             )
         }

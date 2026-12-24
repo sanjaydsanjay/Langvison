@@ -10,7 +10,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -31,12 +30,14 @@ import com.linguavision.ai.feature.home.HomeDashboardScreen
 import com.linguavision.ai.feature.jobs.ProcessingStatusScreen
 import com.linguavision.ai.feature.jobs.ProcessingViewModel
 import com.linguavision.ai.feature.jobs.VideoPreviewScreen
+import com.linguavision.ai.feature.jobs.VideoPreviewViewModel
 import com.linguavision.ai.feature.main.MainAppViewModel
 import com.linguavision.ai.feature.profile.ComingSoonDetailScreen
 import com.linguavision.ai.feature.profile.PremiumSubscriptionScreen
 import com.linguavision.ai.feature.profile.UserProfileScreen
 import com.linguavision.ai.feature.tools.AudioExtractionScreen
 import com.linguavision.ai.feature.tools.SocialDownloaderScreen
+import com.linguavision.ai.feature.tools.ToolsViewModel
 import com.linguavision.ai.feature.workflow.DeviceOptimizationScreen
 import com.linguavision.ai.feature.workflow.LanguageSelectionScreen
 import com.linguavision.ai.feature.workflow.SubtitleCustomizationScreen
@@ -211,8 +212,10 @@ fun AppNavHost() {
             navigation<Route.WorkflowGraph>(startDestination = Route.VideoUpload) {
                 composable<Route.VideoUpload> { entry ->
                     val parent = remember(entry) { navController.getBackStackEntry<Route.WorkflowGraph>() }
-                    val vm: WorkflowViewModel = viewModel(parent)
+                    val vm: WorkflowViewModel = hiltViewModel(parent)
                     val state by vm.uiState.collectAsStateWithLifecycle()
+                    val activePlan = mainState.plans.firstOrNull { it.tier == mainState.profile.planTier }
+                    LaunchedEffect(activePlan) { activePlan?.let(vm::syncActivePlan) }
                     VideoUploadScreen(
                         uiState = state,
                         onSelectMedia = vm::selectLocalMedia,
@@ -225,7 +228,7 @@ fun AppNavHost() {
 
                 composable<Route.UrlInput> { entry ->
                     val parent = remember(entry) { navController.getBackStackEntry<Route.WorkflowGraph>() }
-                    val vm: WorkflowViewModel = viewModel(parent)
+                    val vm: WorkflowViewModel = hiltViewModel(parent)
                     val state by vm.uiState.collectAsStateWithLifecycle()
                     UrlInputScreen(
                         uiState = state,
@@ -243,7 +246,7 @@ fun AppNavHost() {
                 composable<Route.LanguageSelection> { entry ->
                     val args = entry.toRoute<Route.LanguageSelection>()
                     val parent = remember(entry) { navController.getBackStackEntry<Route.WorkflowGraph>() }
-                    val vm: WorkflowViewModel = viewModel(parent)
+                    val vm: WorkflowViewModel = hiltViewModel(parent)
                     val state by vm.uiState.collectAsStateWithLifecycle()
                     val current = when (args.mode) {
                         LanguagePickerMode.SOURCE -> state.draft.sourceLangOverride
@@ -264,7 +267,7 @@ fun AppNavHost() {
 
                 composable<Route.TranslationSettings> { entry ->
                     val parent = remember(entry) { navController.getBackStackEntry<Route.WorkflowGraph>() }
-                    val vm: WorkflowViewModel = viewModel(parent)
+                    val vm: WorkflowViewModel = hiltViewModel(parent)
                     val state by vm.uiState.collectAsStateWithLifecycle()
                     TranslationSettingsScreen(
                         uiState = state,
@@ -278,7 +281,7 @@ fun AppNavHost() {
 
                 composable<Route.VideoQualitySelection> { entry ->
                     val parent = remember(entry) { navController.getBackStackEntry<Route.WorkflowGraph>() }
-                    val vm: WorkflowViewModel = viewModel(parent)
+                    val vm: WorkflowViewModel = hiltViewModel(parent)
                     val state by vm.uiState.collectAsStateWithLifecycle()
                     VideoQualityScreen(
                         uiState = state,
@@ -291,7 +294,7 @@ fun AppNavHost() {
 
                 composable<Route.DeviceOptimization> { entry ->
                     val parent = remember(entry) { navController.getBackStackEntry<Route.WorkflowGraph>() }
-                    val vm: WorkflowViewModel = viewModel(parent)
+                    val vm: WorkflowViewModel = hiltViewModel(parent)
                     val state by vm.uiState.collectAsStateWithLifecycle()
                     DeviceOptimizationScreen(
                         uiState = state,
@@ -304,21 +307,31 @@ fun AppNavHost() {
 
                 composable<Route.SubtitleCustomization> { entry ->
                     val parent = remember(entry) { navController.getBackStackEntry<Route.WorkflowGraph>() }
-                    val vm: WorkflowViewModel = viewModel(parent)
+                    val vm: WorkflowViewModel = hiltViewModel(parent)
                     val state by vm.uiState.collectAsStateWithLifecycle()
+                    val useLive = vm.canUseLiveBackend
                     SubtitleCustomizationScreen(
                         uiState = state,
                         vm = vm,
+                        isLiveBackend = useLive,
                         onPickSubtitleLanguage = {
                             navController.navigate(Route.LanguageSelection(LanguagePickerMode.SUBTITLE_TARGET))
                         },
                         onOpenSubscription = { feat -> navController.navigate(Route.PremiumSubscription(feat)) },
-                        onSubmitPreviewJob = {
-                            val job = vm.buildPreviewJobIfValid()
-                            if (job != null) {
-                                PreviewJobStore.save(job, state.plannedStages)
-                                navController.navigate(Route.ProcessingStatus(job.id)) {
-                                    popUpTo<Route.WorkflowGraph> { inclusive = true }
+                        onSubmitJob = {
+                            if (useLive) {
+                                vm.submitRealVideoJob { createdJobId ->
+                                    navController.navigate(Route.ProcessingStatus(createdJobId)) {
+                                        popUpTo<Route.WorkflowGraph> { inclusive = true }
+                                    }
+                                }
+                            } else {
+                                val job = vm.buildPreviewJobIfValid()
+                                if (job != null) {
+                                    PreviewJobStore.save(job, state.plannedStages)
+                                    navController.navigate(Route.ProcessingStatus(job.id)) {
+                                        popUpTo<Route.WorkflowGraph> { inclusive = true }
+                                    }
                                 }
                             }
                         },
@@ -356,8 +369,17 @@ fun AppNavHost() {
             // 14. Video Preview
             composable<Route.VideoPreview> { entry ->
                 val args = entry.toRoute<Route.VideoPreview>()
+                val previewVm: VideoPreviewViewModel = hiltViewModel()
+                val previewState by previewVm.uiState.collectAsStateWithLifecycle()
+                LaunchedEffect(args.jobId) {
+                    previewVm.loadOutputForJob(args.jobId)
+                }
                 VideoPreviewScreen(
                     jobId = args.jobId,
+                    previewState = previewState,
+                    onRefreshUrl = previewVm::refreshPlaybackUrl,
+                    onPlaybackError = previewVm::onPlaybackError,
+                    onSaveToDevice = previewVm::downloadOutputToDevice,
                     onBack = { navController.popBackStack() },
                     onOpenDownloads = {
                         navController.navigate(Route.Downloads) {
@@ -370,7 +392,19 @@ fun AppNavHost() {
 
             // 17. Audio Extraction
             composable<Route.AudioExtraction> {
+                val toolsVm: ToolsViewModel = hiltViewModel()
+                val audioState by toolsVm.audioState.collectAsStateWithLifecycle()
+                val activePlan = mainState.plans.firstOrNull { it.tier == mainState.profile.planTier }
+                    ?: com.linguavision.ai.domain.repository.PreviewCatalog.freePlan
                 AudioExtractionScreen(
+                    activePlan = activePlan,
+                    uiState = audioState,
+                    isLiveReady = toolsVm.isLiveReady,
+                    onExtract = { uri, name, mime, size, track, lang, fmt ->
+                        toolsVm.submitAudioExtraction(uri, name, mime, size, track, lang, fmt, activePlan)
+                    },
+                    onSaveAudio = toolsVm::saveAudioToDevice,
+                    onClearMessages = toolsVm::clearAudioMessages,
                     onBack = { navController.popBackStack() },
                     onOpenSubscription = { feat -> navController.navigate(Route.PremiumSubscription(feat)) }
                 )
@@ -378,7 +412,14 @@ fun AppNavHost() {
 
             // 18. Social Media Downloader
             composable<Route.SocialDownloader> {
+                val toolsVm: ToolsViewModel = hiltViewModel()
+                val downloaderState by toolsVm.downloaderState.collectAsStateWithLifecycle()
                 SocialDownloaderScreen(
+                    uiState = downloaderState,
+                    isLiveReady = toolsVm.isLiveReady,
+                    onInspect = toolsVm::inspectUrl,
+                    onStartDownload = toolsVm::startDownload,
+                    onSaveToDevice = toolsVm::saveCompletedDownloadToDevice,
                     onBack = { navController.popBackStack() },
                     onSendToWorkflow = { navController.navigate(Route.WorkflowGraph) }
                 )
