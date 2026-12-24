@@ -216,7 +216,51 @@ Completed the next vertical slice across both Android Kotlin and Python backend:
   - `android/app/src/test/java/com/linguavision/ai/Phase5bDtosAndMapperTest.kt` (5 Kotlin JUnit tests; compiles/runs on GitHub Actions CI — JDK/SDK still missing locally).
   - Local checks: `ruff check` → **All checks passed!**; `compileall` → **`0`**; `unittest` → **44 discovered: 39 passed locally, 5 skipped (CI deps), 0 failed**.
 
+### 2026-12-24 — Local Docker Storage Switched from MinIO → RustFS (`v1.1.0`) & Live-Verified
+- **Root Cause:** Docker Hub returned `pull access denied for minio/minio, repository does not exist or may require authorization`.
+- **Changes Made (Hosted Supabase & existing volume name `miniodata` preserved):**
+  - `infra/docker-compose.yml`: replaced `minio` (`minio/minio:latest`) with `rustfs` (`rustfs/rustfs:latest`, `v1.1.0`, Apache-2.0, `uid=10001`), ports `9000:9000` (S3 API) & `9001:9001` (console), preserved volume `miniodata:/data`, unique dev credentials via `${S3_ACCESS_KEY:-lv_local_dev_access}` / `${S3_SECRET_KEY:-lv_local_dev_secret}`, healthcheck `curl -fsS http://localhost:9000/health/ready`, and updated `depends_on` (`rustfs: service_healthy`, `minio-init: service_completed_successfully`).
+  - `infra/docker-compose.gpu.yml`: updated `S3_ENDPOINT_URL` to `http://rustfs:9000` + matching credential env vars.
+  - `infra/scripts/init_minio.py` & `backend/app/core/storage.py`: added `s3={"addressing_style": "path"}` alongside `signature_version="s3v4"` (required by RustFS; compatible with MinIO/SeaweedFS/S3).
+- **Live Verification Executed (Docker Desktop `4.81.0`, Engine `29.6.1`, Compose `v5.2.0`):**
+  - `docker compose config --quiet` → **PASS**.
+  - `rustfs/rustfs:latest` (`sha256:2b7ab5b9...`) pulled & **`healthy`** on `localhost:9000/health/ready` (`HTTP 200`).
+  - `minio-init` exited `0`: created private bucket `'linguavision-private'` + configured 24h lifecycle rule on `'intermediate/'`.
+  - Live `app.core.storage` smoke test inside `infra-api-1`: `HEAD_BUCKET`, `DIRECT_UPLOAD_HEAD` (`412` bytes), `RANGE_READ_LEADING_BYTES`, `DIRECT_DOWNLOAD_SHA256`, `PRESIGNED_PUT_HTTP` (`200`), `PRESIGNED_GET_HTTP` (`200`, `attachment; filename="evil_name.mp4"`), `DELETE_CLEANUP` → **ALL PASS**.
+  - `postgres`, `redis`, `rustfs`, `api` (`/api/v1/health/live` & `/health/ready`: `database/redis/ffmpeg/ffprobe` all `"ok"`), `worker-downloads`, `beat` → **ALL UP / PASS**.
+  - `worker-media` image build hit a slow-network `ReadTimeoutError` downloading `requirements-media.txt` from PyPI (**BLOCKED** — retry build when network permits; `Dockerfile.worker-media` untouched).
+
+### 2026-12-24 — Phase 5C Complete: `worker-media` Built + Real End-to-End 480p Pipeline Verified Live
+- **Build Fix (`infra/Dockerfile.worker-media`):**
+  - Replaced `RUN pip install --no-cache-dir -r /app/requirements-media.txt` with BuildKit cache mount `--mount=type=cache,target=/root/.cache/pip`, `--default-timeout=120 --retries=5`, and a 5-attempt shell retry loop (fixes mid-stream `ReadTimeoutError` restarts on slow PyPI links without changing versions or removing FFmpeg/dependencies).
+  - Verified inside `infra-worker-media-1`: `pysubs2 1.8.1`, `librosa 0.11.0`, `soundfile 0.14.0`, `ffmpeg 7.1.6`, `ffprobe 7.1.6`, `Noto Sans Kannada` fonts, Celery `ready.` on `media_cpu`/`priority`.
+- **Bonus Real Bug Fixed (`backend/alembic.ini`):**
+  - Added missing `qualname = sqlalchemy.engine` and `qualname = alembic` (fixed `KeyError: 'qualname'`), then ran `alembic upgrade head` (`0001 → 0002 → 0003`) against **empty local Docker Postgres `postgres:5432/linguavision` ONLY** (hosted Supabase untouched).
+- **Live End-to-End 480p Pipeline Verification (ZERO fake data, ZERO AI models):**
+  - Authorized synthetic input (`1280x720`, `4.0s`, `h264`/`aac`, `245,726 B`, SHA-256 `0808a3c73234d9e1...`) → `POST /uploads/init` (`201`) → RustFS presigned PUT (`200`) → `POST /uploads/{id}/complete` (`202`, magic bytes `video/mp4`) → Celery `probe_video_task` (`ready`, `1280x720`, `4.0s`, `h264`/`aac`, `has_audio: true`).
+  - `POST /jobs/estimate` & `POST /jobs` (`480p`, AI flags `false`) → `media_cpu`, `is_upscale: false`, `audio_stream_action: copy` → real `run_video_job_task` on `worker-media`.
+  - Live `WS /api/v1/ws/jobs/{id}` (first-frame JWT auth + `ping`/`pong`): 6 real frames (`snapshot`, `pong`, `rendering 90.0%`, `rendering 98.85%`, `completed 100.0%`, terminal `completed`).
+  - `GET /outputs/videos` + signed `GET` download from RustFS (`HTTP 200`, `attachment; filename="linguavision_a19fa75d.mp4"`, `115,237 B`, `size_match: true`, SHA-256 `7c0016ae4778f828...`), FFprobe verified **`854x480`, `4.0s`, `h264`/`aac`, `video_was_copied: false`, `audio_was_copied: true`**.
+  - Cleanup via `DELETE /jobs/{id}` (`204`), `DELETE /uploads/{id}` (`204`), and temp local test profile cascade delete (`infra_pgdata` & `infra_miniodata` preserved).
+- **Uncommitted Changes:** Held locally awaiting user approval (`infra/docker-compose.yml`, `infra/docker-compose.gpu.yml`, `infra/Dockerfile.worker-media`, `infra/scripts/init_minio.py`, `backend/app/core/storage.py`, `backend/alembic.ini`, `MEMORY.md`).
+
+### 2026-12-24 — Phase 5D Complete: Audio Extraction (4/4 Formats), Android & Backend Security Audit
+- **Track A — Live Audio Extraction Verified (RustFS + `worker-media` + FFprobe + API):**
+  - `MP3`: `codec=mp3`, `44100 Hz`, `1 ch`, `3.056s`, `74,124 B`, SHA-256 `d77b8ef5ba7cd8fa...` → **PASS**.
+  - `WAV`: `codec=pcm_s16le`, `44100 Hz`, `1 ch`, `3.019s`, `266,318 B`, SHA-256 `155b4f29a64abf8b...` → **PASS**.
+  - `M4A`: `codec=aac`, `44100 Hz`, `1 ch`, `3.018s`, `46,024 B`, SHA-256 `63d61e86ed920b2a...` → **PASS**.
+  - `AAC`: `codec=aac`, `44100 Hz`, `1 ch`, `3.08s`, `45,619 B`, SHA-256 `32a486d391d89e87...` → **PASS**.
+  - Security & plan gates verified live: invalid/missing JWT (`401/401`), cross-user upload/audio-export isolation (`404`), Free-plan block on `wav`/`aac` (`403/403`), unconfigured `separated_vocals` (`503`), `GET /audio-exports` (`4` items), `DELETE /audio-exports/{id}` & `DELETE /uploads/{id}` (`204`), temp profiles cleaned.
+- **Track B — Android Integration Audit:**
+  - Confirmed `network_security_config.xml` restricts cleartext to `10.0.2.2`/`localhost`/`127.0.0.1`; `StreamingUploadRequestBody.kt` streams in 64 KB chunks; `MediaTransferWorkers.kt` uses Scoped `MediaStore` with failure cleanup; `Auth`/`TokenAuthenticator`/`ProcessingViewModel`/`AppNavHost` hardened in Phase 5B.
+  - Gaps logged honestly (no uncompiled local Kotlin edits made because JDK/Android SDK/Studio/emulator are missing): `WorkflowViewModel` not yet wired to live `LinguaVisionRepository` + `VideoUploadWorker`; `AppNavHost` does not yet fetch signed output URLs into `VideoPreviewScreen`; Screen 17/18 still UI preview; `MediaDownloadWorker` doesn't yet insert into Room `DownloadDao`; bare `OkHttpClient()` in `MediaTransferWorkers.kt` lacks explicit timeouts.
+  - Local Android build & emulator runtime tests: **BLOCKED / NOT TESTED** (latest CI build `562d92d` run `51564743209` remains green).
+- **Track C — Backend Audit & Minimal Fixes (`backend/app/workers/tasks.py`):**
+  - Fixed `audio_extract_task` to upload standard IANA MIME types (`audio/mpeg` for `mp3`, `audio/mp4` for `m4a` — previously `audio/mp3`/`audio/m4a`; running `worker-media` image picks this up on next rebuild).
+  - Fixed `cleanup_orphaned_uploads_task` to call `delete_object(row.storage_key)` before deleting stale `pending_upload` DB rows.
+  - Full backend unit tests inside `infra-api-1`: **44/44 PASS (`0 skipped, 0 failed`) in `0.015s`**. Local Ruff & `compileall`: **PASS**.
+  - Noted non-blocking backlog: mid-FFmpeg `cancel_requested` polling inside `_run_cmd`, atomic PostgreSQL quota reservation in `POST /jobs`, and 32+ byte JWT secret / JWKS ES256 for staging/prod.
+- **Uncommitted Changes:** Held locally awaiting user approval (no commit/push, no AI model integration started).
+
 ## Next Step
-- Commit & push Phase 5B to `origin/main` and verify GitHub Actions CI runs `test_security_guards.py` (expanded) and `Phase5bDtosAndMapperTest.kt` green.
-- Once WSL `3.0.5` & Docker Desktop are ready, run live media runtime verification (`redis`, `api`, `worker-media`, `worker-downloads`, `beat`, FFprobe/480p FFmpeg, WS, signed URL download, ExoPlayer) and wire Screen 17/18 live flows (`T2.13`/`T2.14`).
-- Stop after Phase 5B report; wait for explicit approval before Phase 6 AI model integration.
+- Await user approval to commit & push accumulated verified local changes (RustFS + Phase 5C + Phase 5D `tasks.py`), complete remaining Android live-flow wiring (`WorkflowViewModel`, `VideoPreviewScreen` signed URL, Screen 17/18) + emulator testing when Android Studio is installed, and confirm explicit approval before starting Phase 6 AI model integration.

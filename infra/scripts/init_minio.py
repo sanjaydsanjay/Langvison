@@ -2,13 +2,14 @@ import os
 import time
 
 import boto3
+from botocore.client import Config
 from botocore.exceptions import ClientError
 
 
 def main() -> None:
-    endpoint = os.environ.get("S3_ENDPOINT_URL", "http://minio:9000")
-    access_key = os.environ.get("S3_ACCESS_KEY", "minioadmin")
-    secret_key = os.environ.get("S3_SECRET_KEY", "minioadmin")
+    endpoint = os.environ.get("S3_ENDPOINT_URL", "http://rustfs:9000")
+    access_key = os.environ.get("S3_ACCESS_KEY", "lv_local_dev_access")
+    secret_key = os.environ.get("S3_SECRET_KEY", "lv_local_dev_secret")
     region = os.environ.get("S3_REGION", "us-east-1")
     bucket = os.environ.get("S3_BUCKET", "linguavision-private")
 
@@ -18,6 +19,7 @@ def main() -> None:
         aws_access_key_id=access_key,
         aws_secret_access_key=secret_key,
         region_name=region,
+        config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
     )
 
     for attempt in range(15):
@@ -25,7 +27,7 @@ def main() -> None:
             s3.list_buckets()
             break
         except Exception as exc:
-            print(f"Waiting for MinIO ({attempt + 1}/15): {exc}")
+            print(f"Waiting for S3 storage ({attempt + 1}/15): {exc}")
             time.sleep(2)
 
     try:

@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.core.exceptions import ProviderNotConfiguredError
-from app.core.storage import download_file_to_path, upload_file_from_path
+from app.core.storage import delete_object, download_file_to_path, upload_file_from_path
 from app.db.models import (
     AudioExport,
     GeneratedVideo,
@@ -397,7 +397,17 @@ def audio_extract_task(self, export_id: str, user_id: str) -> dict:
                 cmd = build_audio_extract_command(local_in, local_out, exp.format)
                 subprocess.run(cmd, check=True, shell=False, capture_output=True)
                 info = probe_media_file(local_out)
-                upload_file_from_path(local_out, exp.storage_key, f"audio/{exp.format}")
+                audio_mime_map = {
+                    "mp3": "audio/mpeg",
+                    "wav": "audio/wav",
+                    "m4a": "audio/mp4",
+                    "aac": "audio/aac",
+                }
+                upload_file_from_path(
+                    local_out,
+                    exp.storage_key,
+                    audio_mime_map.get(exp.format, f"audio/{exp.format}"),
+                )
                 exp.file_size_bytes = os.path.getsize(local_out)
                 exp.duration_sec = Decimal(str(info.duration_sec))
                 exp.status = "completed"
@@ -557,6 +567,7 @@ def cleanup_orphaned_uploads_task() -> dict:
             .all()
         )
         for row in stale:
+            delete_object(row.storage_key)
             db.delete(row)
             removed += 1
         db.commit()

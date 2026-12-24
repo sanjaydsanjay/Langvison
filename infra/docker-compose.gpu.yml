@@ -8,7 +8,9 @@ services:
     environment:
       DATABASE_SYNC_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/linguavision
       REDIS_URL: redis://redis:6379/0
-      S3_ENDPOINT_URL: http://minio:9000
+      S3_ENDPOINT_URL: http://rustfs:9000
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-lv_local_dev_access}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-lv_local_dev_secret}
       HF_HOME: /hf_cache
     volumes:
       - hf_cache:/hf_cache
