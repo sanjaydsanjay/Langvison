@@ -20,6 +20,8 @@ class AuthSessionManager @Inject constructor(
 
     fun hasActiveSession(): Boolean = !tokenStore.getAccessToken().isNullOrBlank()
 
+    fun getAccessToken(): String? = tokenStore.getAccessToken()
+
     fun saveSession(accessToken: String, refreshToken: String?) {
         tokenStore.saveTokens(accessToken, refreshToken)
     }

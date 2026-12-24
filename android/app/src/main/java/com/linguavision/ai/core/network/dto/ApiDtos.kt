@@ -191,3 +191,116 @@ data class AudioExportCreateDto(
     @SerialName("target_lang_code") val targetLangCode: String? = null,
     val format: String
 )
+
+@Serializable
+data class AudioExportResponseDto(
+    @SerialName("export_id") val exportId: String,
+    val status: String,
+    val format: String,
+    @SerialName("track_type") val trackType: String,
+    @SerialName("download_url") val downloadUrl: String? = null,
+    @SerialName("error_message") val errorMessage: String? = null
+)
+
+@Serializable
+data class ProfileUpdateRequestDto(
+    @SerialName("full_name") val fullName: String? = null,
+    @SerialName("preferred_ui_lang") val preferredUiLang: String? = null,
+    @SerialName("preferred_target_lang") val preferredTargetLang: String? = null,
+    @SerialName("onboarding_done") val onboardingDone: Boolean? = null
+)
+
+@Serializable
+data class ProfilePatchResponseDto(
+    val id: String,
+    @SerialName("full_name") val fullName: String,
+    @SerialName("onboarding_done") val onboardingDone: Boolean
+)
+
+@Serializable
+data class StatusOnlyDto(
+    val status: String
+)
+
+@Serializable
+data class SubscriptionSummaryDto(
+    @SerialName("plan_code") val planCode: String,
+    @SerialName("display_name") val displayName: String,
+    val status: String,
+    @SerialName("current_period_start") val currentPeriodStart: String,
+    @SerialName("current_period_end") val currentPeriodEnd: String,
+    val provider: String
+)
+
+@Serializable
+data class ProjectDto(
+    val id: String,
+    val title: String,
+    val description: String? = null,
+    @SerialName("is_archived") val isArchived: Boolean = false,
+    @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("updated_at") val updatedAt: String? = null
+)
+
+@Serializable
+data class ProjectCreateRequestDto(
+    val title: String,
+    val description: String? = null
+)
+
+@Serializable
+data class ProjectUpdateRequestDto(
+    val title: String? = null,
+    val description: String? = null,
+    @SerialName("is_archived") val isArchived: Boolean? = null
+)
+
+@Serializable
+data class UploadCompleteResponseDto(
+    @SerialName("upload_id") val uploadId: String,
+    val status: String,
+    @SerialName("detected_mime") val detectedMime: String
+)
+
+@Serializable
+data class JobEstimateResponseDto(
+    @SerialName("queue_name") val queueName: String,
+    @SerialName("planned_stages") val plannedStages: List<String>,
+    @SerialName("video_stream_action") val videoStreamAction: String,
+    @SerialName("audio_stream_action") val audioStreamAction: String,
+    @SerialName("is_upscale") val isUpscale: Boolean,
+    @SerialName("upscale_warning") val upscaleWarning: String? = null
+)
+
+@Serializable
+data class StartDownloadRequestDto(
+    @SerialName("download_job_id") val downloadJobId: String,
+    @SerialName("format_id") val formatId: String = "direct_source",
+    @SerialName("selected_quality") val selectedQuality: String? = "source"
+)
+
+@Serializable
+data class DownloadJobDto(
+    @SerialName("download_job_id") val downloadJobId: String,
+    val platform: String,
+    @SerialName("source_url") val sourceUrl: String,
+    @SerialName("authorization_mode") val authorizationMode: String,
+    val title: String? = null,
+    @SerialName("selected_format_id") val selectedFormatId: String? = null,
+    @SerialName("selected_quality") val selectedQuality: String? = null,
+    @SerialName("file_size_bytes") val fileSizeBytes: Long? = null,
+    @SerialName("mime_type") val mimeType: String? = null,
+    val status: String,
+    @SerialName("progress_percent") val progressPercent: Double = 0.0,
+    @SerialName("promoted_upload_id") val promotedUploadId: String? = null,
+    @SerialName("download_url") val downloadUrl: String? = null,
+    @SerialName("error_code") val errorCode: String? = null,
+    @SerialName("error_message") val errorMessage: String? = null,
+    @SerialName("created_at") val createdAt: String? = null
+)
+
+@Serializable
+data class PromoteDownloadResponseDto(
+    @SerialName("upload_id") val uploadId: String,
+    val status: String
+)

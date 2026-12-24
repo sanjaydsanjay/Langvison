@@ -140,5 +140,43 @@ Completed the next vertical slice across both Android Kotlin and Python backend:
   - `python -m compileall -q` → **`COMPILEALL_OK`**
   - `unittest` → **32 discovered: 29 PASS locally, 3 skipped locally (CI deps), 0 FAIL**.
 
+### 2026-12-23 — Supabase Step 2 Complete (**CONNECTED & LINKED — Read-Only Verified**)
+- **Linked Project:** `sanjaydsanjay's Project` (`yhszhwmihfjfoprzlkrd`, production) via `supabase link --project-ref yhszhwmihfjfoprzlkrd --yes`.
+- **Live Endpoints Verified (Zero Secrets Used):**
+  - Auth Health: `GoTrue v2.200.0` (`200 OK`)
+  - JWKS: `ES256` (`P-256`, `kid: d6ef261a-eecf-46ca-a81b-f441b7149b20`) — matches `backend/app/core/security.py` natively.
+- **Read-Only Hosted DB Inspection (`--read-only`, ZERO mutations made):**
+  - `public` tables: **`0`** (empty)
+  - `storage.buckets`: **`0`** (empty)
+  - `migrations`: **`0`** applied
+- **Local Config Created:**
+  - `.env` created with non-secret values, Session Pooler URL templates, and empty secret placeholders (confirmed gitignored by `.gitignore:2:.env`; never read back by agent).
+  - `android/app/build.gradle.kts` updated with public-only `SUPABASE_URL` & `SUPABASE_ANON_KEY` (`sb_publishable_...`).
+- **Features Selected:** Auth, Storage, Realtime (Edge Functions not required now).
+
+### 2026-12-23 — Hosted Supabase Option A Applied & Live-Verified (**CONNECTED**)
+- **Migration Created & Applied:** `supabase/migrations/20261223141058_linguavision_initial_schema.sql` (previewed via `supabase db push --dry-run --remote`, then pushed via `supabase db push --yes --remote` to `yhszhwmihfjfoprzlkrd` — exited `0`).
+- **Live Verification (`--read-only` against hosted production DB):**
+  - **13 / 13 tables created with `rls_enabled: true`:** `plan_configs`, `profiles`, `subscriptions`, `languages`, `projects`, `uploaded_videos`, `video_jobs`, `translation_jobs`, `subtitles`, `generated_videos`, `audio_exports`, `download_jobs`, `usage_records`.
+  - **`plan_configs` seeded (2 rows):** `free` (`10` jobs / `30.00` min / `standard`), `premium` (`100` jobs / `300.00` min / `priority`).
+  - **`languages` seeded (8 rows):** `en`, `hi` (`हिन्दी`), `kn` (`ಕನ್ನಡ`), `ta` (`தமிழ்`), `te` (`తెలుగు`), `ml` (`മലയാളം`), `mr` (`मराठी`), `bn` (`বাংলা`).
+  - **Storage bucket:** `linguavision-private` (`public: false`) with owner-scoped RLS policies for `uploads/`, `outputs/`, `audio_exports/`, `downloads/`.
+  - **Realtime (`supabase_realtime`):** `video_jobs` and `download_jobs` enabled.
+  - **Signup trigger:** `on_auth_user_created` (`SECURITY DEFINER`, `SET search_path = public`) auto-creates `profiles` + starter `free` `subscriptions` row.
+
+### 2026-12-24 — Phase 4: Android + Supabase Integration Complete (Docker/WSL Deferred)
+- **Contract Audit & Bugfixes (`android/app/src/main/java/com/linguavision/ai/core/network/`):**
+  - Caught & fixed `ApiService.completeUpload()` return mismatch (`UploadedVideoDto` → exact `UploadCompleteResponseDto` matching FastAPI `{"upload_id", "status", "detected_mime"}`).
+  - Added all missing **implemented** FastAPI endpoints to `ApiService.kt`, `ApiDtos.kt`, and `LinguaVisionRepository.kt`: `PATCH/DELETE /profile`, `GET /subscriptions/me`, full `/projects` CRUD, `DELETE /uploads/{id}`, `POST /jobs/estimate`, `GET /audio-exports/{id}` (typed `AudioExportResponseDto`), and full `/downloads` lifecycle (`POST`, `GET`, `promote-to-upload`, `DELETE`).
+  - Documented 5 remaining doc-planned backend route gaps (`T4.GAP1`–`T4.GAP5`) in `README.md` and `docs/DEVELOPMENT_TASKS.md` (zero invented endpoints).
+- **Android Supabase Auth Completed:**
+  - Added `signOut(accessToken)` (`POST /auth/v1/logout`) to `SupabaseAuthClient.kt`, `getAccessToken()` to `AuthSessionManager.kt`, and wired `AuthViewModel.logout()` to revoke server session while clearing Keystore tokens.
+  - Secret audit clean: `android/app/build.gradle.kts` uses ONLY public `SUPABASE_URL` & `sb_publishable_...` key; `supabase/.temp/` and `.env` remain gitignored.
+- **Compose UI Wired to Hilt ViewModels:**
+  - Added `MainAppViewModel.kt` coordinating `LinguaVisionRepository` + Room `cachedDownloads` (honest notices when backend/Docker offline).
+  - Connected `AppNavHost.kt` via `hiltViewModel()` to `AuthViewModel` (`Splash` auto-skip when authenticated, real `Login`/`Signup` loading/validation/error/info states + explicit preview bypass), `MainAppViewModel` (`Home`, `History`, Room-backed `Downloads`, `Subscription`, `Profile` w/ real logout), and `ProcessingViewModel` (`ProcessingStatus` live WS/polling badge + cancel + truthful `0%` preview hold).
+- **Documentation & Restrictions Honored:** Updated `README.md` (Windows Android Studio setup, API gaps, WSL/Docker blockers) and `docs/DEVELOPMENT_TASKS.md`. Zero Docker commands run, zero Alembic runs against hosted Supabase, stopped cleanly before AI model integration.
+
 ## Next Step
-- Confirm GitHub Actions CI passes all 3 jobs for this commit, then deploy/run live **Supabase project + Docker Compose** (`infra/docker-compose.yml` + `alembic upgrade head`) to test a real video upload → FFmpeg/AI → WebSocket → Media3 `ExoPlayer` run on an Android emulator or device.
+- Commit & push Phase 4 (`supabase/`, `android/`, `README.md`, `docs/DEVELOPMENT_TASKS.md`, `MEMORY.md`) to `origin/main` and verify **ALL 3 GitHub Actions CI jobs** compile the wired Hilt/Retrofit/Supabase app cleanly.
+- Once Windows WSL/Docker is repaired, run live backend runtime verification & close `T4.GAP1`–`T4.GAP5` before starting AI model integration.

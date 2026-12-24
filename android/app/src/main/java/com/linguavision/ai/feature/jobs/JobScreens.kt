@@ -62,9 +62,20 @@ fun ProcessingStatusScreen(
     jobId: String,
     previewJob: JobSummaryItem?,
     plannedStages: List<String>,
+    liveState: LiveProcessingUiState? = null,
+    onCancel: () -> Unit = {},
     onOpenPreviewScreen: () -> Unit,
     onBackHome: () -> Unit
 ) {
+    val displayPct = liveState?.progressPercent ?: 0f
+    val displayMessage = liveState?.errorMessage ?: liveState?.stageMessage
+        ?: "Real-time WebSocket progress streams here when connected."
+    val statusBadge = when {
+        liveState?.usingPollingFallback == true -> "Polling Fallback"
+        liveState?.isLiveConnected == true -> "Live WS"
+        liveState?.previewModeNotice == false -> liveState.status.label
+        else -> "Waiting Backend"
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -100,15 +111,15 @@ fun ProcessingStatusScreen(
                             Text(previewJob?.title ?: "Configured Video Job", style = MaterialTheme.typography.titleLarge)
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "Real-time WebSocket progress (ProcessingViewModel) streams here when connected.",
+                                displayMessage,
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         }
-                        StatusPill("Waiting Backend", color = StatusWarning)
+                        StatusPill(statusBadge, color = StatusWarning)
                     }
                     Spacer(Modifier.height(14.dp))
                     LinearProgressIndicator(
-                        progress = { 0f },
+                        progress = { (displayPct / 100f).coerceIn(0f, 1f) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(8.dp)
@@ -117,7 +128,18 @@ fun ProcessingStatusScreen(
                         trackColor = NavySurfaceBorder
                     )
                     Spacer(Modifier.height(6.dp))
-                    Text("0% — Awaiting real worker connection", style = MaterialTheme.typography.labelSmall)
+                    Text(
+                        if (displayPct > 0f) "${displayPct.toInt()}% — $displayMessage" else "0% — Awaiting real worker connection",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                    if (liveState?.isLiveConnected == true) {
+                        Spacer(Modifier.height(10.dp))
+                        SecondaryOutlineButton(
+                            text = "Cancel Active Job",
+                            onClick = onCancel,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
             item {

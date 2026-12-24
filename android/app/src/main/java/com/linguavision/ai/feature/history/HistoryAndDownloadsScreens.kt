@@ -43,16 +43,20 @@ import com.linguavision.ai.core.designsystem.theme.AccentPurple
 import com.linguavision.ai.core.designsystem.theme.NavyGlowBackground
 import com.linguavision.ai.core.designsystem.theme.NavySurface
 import com.linguavision.ai.core.designsystem.theme.TextPrimary
+import com.linguavision.ai.domain.model.DownloadedMediaItem
+import com.linguavision.ai.domain.model.JobSummaryItem
 import com.linguavision.ai.domain.repository.PreviewCatalog
 import com.linguavision.ai.feature.home.RecentJobCard
 
 // Screen 15: Downloads
 @Composable
 fun DownloadsScreen(
+    downloads: List<DownloadedMediaItem> = PreviewCatalog.sampleDownloads,
+    statusNotice: String? = null,
     onOpenPreview: (String) -> Unit,
     onStartNewWorkflow: () -> Unit
 ) {
-    val downloads = PreviewCatalog.sampleDownloads
+    val visibleDownloads = downloads.ifEmpty { PreviewCatalog.sampleDownloads }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -64,14 +68,16 @@ fun DownloadsScreen(
         Text("Downloads", style = MaterialTheme.typography.headlineMedium)
         Text("Saved videos, audio exports, and SRT/VTT subtitles", style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(14.dp))
-        PreviewModeBanner("Offline Room cache & WorkManager MediaStore downloads activate in Phase 2.")
+        PreviewModeBanner(
+            statusNotice ?: "Offline Room cache ready. MediaStore downloads activate when backend runs."
+        )
         Spacer(Modifier.height(14.dp))
 
         LazyColumn(
             contentPadding = PaddingValues(bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(downloads) { item ->
+            items(visibleDownloads) { item ->
                 GlassCard(onClick = { onOpenPreview(item.id) }) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -106,12 +112,14 @@ fun DownloadsScreen(
 // Screen 16: Project History
 @Composable
 fun ProjectHistoryScreen(
+    jobs: List<JobSummaryItem> = PreviewCatalog.sampleJobs,
+    statusNotice: String? = null,
     onOpenJob: (String) -> Unit,
     onStartNewWorkflow: () -> Unit
 ) {
     val filters = listOf("All", "Preview", "Completed", "Processing", "Failed")
     var selectedFilter by rememberSaveable { mutableStateOf("All") }
-    val allJobs = PreviewCatalog.sampleJobs
+    val allJobs = jobs
 
     Column(
         modifier = Modifier
@@ -153,7 +161,9 @@ fun ProjectHistoryScreen(
             }
         }
         Spacer(Modifier.height(12.dp))
-        PreviewModeBanner("Showing sample project layout items until backend PostgreSQL history is connected.")
+        PreviewModeBanner(
+            statusNotice ?: "Showing sample project layout items until backend PostgreSQL history is connected."
+        )
         Spacer(Modifier.height(12.dp))
 
         val filtered = when (selectedFilter) {

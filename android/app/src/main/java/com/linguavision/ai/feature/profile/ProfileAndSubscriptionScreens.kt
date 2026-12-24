@@ -51,16 +51,18 @@ import com.linguavision.ai.core.designsystem.theme.StatusWarning
 import com.linguavision.ai.core.designsystem.theme.TextPrimary
 import com.linguavision.ai.domain.model.ComingSoonFeature
 import com.linguavision.ai.domain.model.PlanConfig
+import com.linguavision.ai.domain.model.UserProfile
 import com.linguavision.ai.domain.repository.PreviewCatalog
 
 // Screen 19: Premium Subscription
 @Composable
 fun PremiumSubscriptionScreen(
     highlightFeature: String?,
+    plans: List<PlanConfig> = listOf(PreviewCatalog.freePlan, PreviewCatalog.premiumPlan),
     onBack: () -> Unit
 ) {
-    val free = PreviewCatalog.freePlan
-    val premium = PreviewCatalog.premiumPlan
+    val free = plans.firstOrNull { it.tier.code == "free" } ?: PreviewCatalog.freePlan
+    val premium = plans.firstOrNull { it.tier.code == "premium" } ?: PreviewCatalog.premiumPlan
 
     Column(
         modifier = Modifier
@@ -151,11 +153,12 @@ private fun PlanBullet(text: String) {
 // Screen 20: User Profile
 @Composable
 fun UserProfileScreen(
+    profile: UserProfile = PreviewCatalog.sampleProfile,
+    isLiveSession: Boolean = false,
     onOpenSubscription: () -> Unit,
     onOpenComingSoon: (ComingSoonFeature) -> Unit,
     onLogout: () -> Unit
 ) {
-    val profile = PreviewCatalog.sampleProfile
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -185,7 +188,10 @@ fun UserProfileScreen(
                         Text(profile.fullName, style = MaterialTheme.typography.titleLarge)
                         Text(profile.email, style = MaterialTheme.typography.bodyMedium)
                         Spacer(Modifier.height(6.dp))
-                        StatusPill("${profile.planTier.displayName} Plan", color = AccentCyanBright)
+                        StatusPill(
+                            text = if (isLiveSession) "${profile.planTier.displayName} · Live Session" else "${profile.planTier.displayName} · Preview",
+                            color = AccentCyanBright
+                        )
                     }
                 }
             }

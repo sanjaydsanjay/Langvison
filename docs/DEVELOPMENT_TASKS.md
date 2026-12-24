@@ -20,7 +20,7 @@
 ### 1A. Backend Core & Database Foundation
 - [x] **T1.1** Initialize `backend/pyproject.toml`, `requirements-api.txt`, `app/main.py`, `core/config.py`, `core/logging.py`, `core/exceptions.py`. *(Deps: T0.3)*
 - [x] **T1.2** Implement SQLAlchemy 2.0 async models for all 12 core tables + `plan_configs`. *(Deps: T1.1)*
-- [/] **T1.3** Author Alembic migrations `0001_initial_schema.py`, `0002_rls_policies.py`, `0003_seed_plans_and_languages.py` *(authored; live Postgres upgrade/downgrade verification pending Docker/DB setup)*. *(Deps: T1.2)*
+- [x] **T1.3** Author Alembic migrations (`0001`–`0003`) **and** apply hosted Supabase migration `20261223141058_linguavision_initial_schema.sql` to `yhszhwmihfjfoprzlkrd` (all 13 tables, RLS enabled, `free`/`premium` + 8 Indic languages seeded, `linguavision-private` bucket, Realtime enabled — live read-only verified). *(Deps: T1.2)*
 - [/] **T1.4** Implement `core/security.py` Supabase JWT/JWKS verifier + `CurrentUser` dependency *(unit/integration HTTP tests pending `pytest`/`fastapi` install)*. *(Deps: T1.2)*
 - [x] **T1.5** Implement `/health/live`, `/health/ready`, `/capabilities` endpoints. *(Deps: T1.1)*
 - [/] **T1.6** Implement `users`, `subscriptions` (`/plans`, `/subscriptions/me`, `/usage/summary`), `languages`, and `projects` CRUD APIs with ownership enforcement *(live DB tests pending Docker/DB)*. *(Deps: T1.3, T1.4)*
@@ -28,12 +28,12 @@
 ### 1B. Android Kotlin Foundation & Theme
 - [x] **T1.7** Scaffold `android/` Gradle Kotlin DSL project (`com.linguavision.ai`, `libs.versions.toml`, `minSdk 26`, `targetSdk 35`, `compileSdk 35`, Kotlin `2.0.21`, Hilt `2.52`, KSP). *(Deps: T0.3)*
 - [x] **T1.8** Add Dark Navy + Purple/Cyan Material 3 theme (`Color.kt`, `Type.kt`, `Shape.kt`, `Theme.kt`), Indic fallback typography, and reusable components (`GradientPrimaryButton`, `GlassCard`, `QuotaRing`, `UpscaleDisclaimerBanner`, `StageStepper`, `PreviewModeBanner`). *(Deps: T1.7)*
-- [x] **T1.9** Implement `SecureTokenStore` (Keystore AES-256-GCM), `UserPrefsDataStore`, `AppDatabase` (Room), `AppModules` (Hilt), `ApiService` (Retrofit/Kotlinx), `AuthInterceptor`, `AppResult` *(ViewModel live swap pending backend deployment)*. *(Deps: T1.7)*
-- [x] **T1.10** Implement `Routes.kt` (all 21 screens), `AppNavHost.kt` (using `hasRoute`), and `BottomNavBar.kt` *(deep links manifest filter added)*. *(Deps: T1.8)*
+- [x] **T1.9** Implement `SecureTokenStore` (Keystore AES-256-GCM), `UserPrefsDataStore`, `AppDatabase` (Room), `AppModules` (Hilt), `ApiService` (exact implemented FastAPI routes incl. `UploadCompleteResponseDto` bugfix, projects, downloads, audio exports, subscriptions), `AuthInterceptor`, `TokenAuthenticator` (live Supabase refresh), `SupabaseAuthClient` (incl. `signOut`), `AppResult`, and `AuthSessionManager`. *(Deps: T1.7)*
+- [x] **T1.10** Implement `Routes.kt` (all 21 screens), `AppNavHost.kt` (using `hasRoute` + Hilt ViewModels `AuthViewModel`, `MainAppViewModel`, `ProcessingViewModel`), and `BottomNavBar.kt`. *(Deps: T1.8)*
 
 ### 1C. Phase 1 Android Screens
-- [/] **T1.11** Screens 1–4 UI complete: `Splash`, `Onboarding`, `Login`, `Signup` *(UI Preview Mode complete; live Supabase Auth wiring pending backend)*. *(Deps: T1.9, T1.10)*
-- [/] **T1.12** Screens 5, 15, 16, 17, 18, 19, 20, 21 UI complete (`Home Dashboard`, `Downloads`, `Project History`, `Audio Extraction`, `Social Downloader`, `Premium Subscription`, `User Profile`, `Coming Soon` pages; *backend wiring pending*). *(Deps: T1.10)*
+- [x] **T1.11** Screens 1–4 wired to `AuthViewModel` + `SupabaseAuthClient` (`Splash` auto-skips login when session exists; `Login`/`Signup` have real loading spinner, validation, error/info states, and explicit preview bypass button). *(Deps: T1.9, T1.10)*
+- [x] **T1.12** Screens 5, 15, 16, 19, 20 wired to `MainAppViewModel` (`Home Dashboard`, Room-backed `Downloads`, `Project History`, backend-ready `Premium Subscription`, `User Profile` with real `signOut`); Screens 17, 18, 21 UI complete. *(Deps: T1.10)*
 - [x] **T1.13** Implement `WorkflowViewModel` (scoped to `WorkflowGraph`) + pure-Kotlin domain use cases (`ValidateJobDraftUseCase`, `EstimateUpscaleUseCase`, `BuildPlannedStagesUseCase`) + `WorkflowUseCasesTest.kt`. *(Deps: T1.10)*
 - [x] **T1.14** Screens 6–14 UI & validation complete: `Video Upload`, `URL Input`, `Language Selection`, `Translation Settings`, `Video Quality Selection` (w/ upscaling disclaimer), `Device Optimization` (Fit/Crop frame preview), `Subtitle Customization` (live Kannada canvas preview + planned pipeline review), `Processing Status` (honest 0%), `Video Preview` (Media3 host). *(Deps: T1.12, T1.13)*
 - [ ] **T1.15** Run `./gradlew testDebugUnitTest` and `./gradlew assembleDebug` *(blocked locally: JDK / Android SDK / Android Studio not installed on this machine yet)*. *(Deps: T1.14)*
@@ -60,7 +60,14 @@
 ### 2D. Phase 2 Android Integration
 - [x] **T2.10** Implement `StreamingUploadRequestBody`, `VideoUploadWorker`, and `MediaDownloadWorker` (scoped `MediaStore` Videos/Music/Downloads). *(Deps: T1.14, T2.3)*
 - [x] **T2.11** Implement `JobWebSocketClient` (first-frame JWT auth over WSS). *(Deps: T2.5)*
-- [x] **T2.12** Upgrade `VideoPreviewScreen` with real Media3 `ExoPlayer` + `PlayerView` (`AndroidView` + `DisposableEffect`) and add `ProcessingViewModel` (WebSocket reconnect + 3s REST polling fallback, honest 0% in preview mode) + `AuthSessionManager` + `DtoMappersTest.kt`. *(Deps: T2.6, T2.10, T2.11)*
+- [x] **T2.12** Upgrade `VideoPreviewScreen` with real Media3 `ExoPlayer` + `PlayerView` (`AndroidView` + `DisposableEffect`), wire `ProcessingStatusScreen` to `ProcessingViewModel` (WebSocket reconnect + 3s REST polling fallback, cancel action, honest 0% in preview mode), plus `DtoMappersTest.kt` & `SupabaseAuthParserTest.kt`. *(Deps: T2.6, T2.10, T2.11)*
+
+### Phase 4 Backend API Gaps (Documented — Do Not Invent on Android)
+- [ ] **T4.GAP1** `POST /api/v1/uploads/from-url`
+- [ ] **T4.GAP2** `POST /api/v1/jobs/{job_id}/retry`
+- [ ] **T4.GAP3** `GET /api/v1/jobs/{job_id}/subtitles`
+- [ ] **T4.GAP4** `GET /api/v1/outputs/videos`, `GET /api/v1/outputs/videos/{id}/signed-url`, `GET /api/v1/outputs/subtitles/{id}/signed-url`
+- [ ] **T4.GAP5** `GET /api/v1/audio-exports`, `DELETE /api/v1/audio-exports/{export_id}`
 - [ ] **T2.13** Wire Screen 17 (`Audio Extraction` — original audio) & Screen 18 (`Social Media Downloader`). *(Deps: T2.7, T2.8)*
 - [ ] **T2.14** Verify real end-to-end upload → `480p` conversion (`-c:a copy`) → live WS progress → ExoPlayer preview → local MediaStore download; update `MEMORY.md`. *(Deps: T2.12, T2.13)*
 

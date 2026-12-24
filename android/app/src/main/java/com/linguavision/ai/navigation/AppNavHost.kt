@@ -3,10 +3,12 @@ package com.linguavision.ai.navigation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -18,6 +20,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.linguavision.ai.core.common.PreviewJobStore
 import com.linguavision.ai.domain.model.ComingSoonFeature
+import com.linguavision.ai.feature.auth.AuthViewModel
 import com.linguavision.ai.feature.entry.LoginScreen
 import com.linguavision.ai.feature.entry.OnboardingScreen
 import com.linguavision.ai.feature.entry.SignupScreen
@@ -26,7 +29,9 @@ import com.linguavision.ai.feature.history.DownloadsScreen
 import com.linguavision.ai.feature.history.ProjectHistoryScreen
 import com.linguavision.ai.feature.home.HomeDashboardScreen
 import com.linguavision.ai.feature.jobs.ProcessingStatusScreen
+import com.linguavision.ai.feature.jobs.ProcessingViewModel
 import com.linguavision.ai.feature.jobs.VideoPreviewScreen
+import com.linguavision.ai.feature.main.MainAppViewModel
 import com.linguavision.ai.feature.profile.ComingSoonDetailScreen
 import com.linguavision.ai.feature.profile.PremiumSubscriptionScreen
 import com.linguavision.ai.feature.profile.UserProfileScreen
@@ -47,6 +52,11 @@ fun AppNavHost() {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
     val showBottomBar = mainBottomTabs.any { currentDestination?.hasRoute(it.route::class) == true }
+    val authVm: AuthViewModel = hiltViewModel()
+    val mainVm: MainAppViewModel = hiltViewModel()
+    val authState by authVm.uiState.collectAsStateWithLifecycle()
+    val mainState by mainVm.uiState.collectAsStateWithLifecycle()
+    val cachedDownloads by mainVm.cachedDownloads.collectAsStateWithLifecycle()
 
     Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
@@ -58,8 +68,15 @@ fun AppNavHost() {
             composable<Route.Splash> {
                 SplashScreen(
                     onFinished = {
-                        navController.navigate(Route.Onboarding) {
-                            popUpTo<Route.Splash> { inclusive = true }
+                        if (authState.isAuthenticated) {
+                            mainVm.refreshIfAuthenticated()
+                            navController.navigate(Route.MainGraph) {
+                                popUpTo<Route.Splash> { inclusive = true }
+                            }
+                        } else {
+                            navController.navigate(Route.Onboarding) {
+                                popUpTo<Route.Splash> { inclusive = true }
+                            }
                         }
                     }
                 )
@@ -79,23 +96,45 @@ fun AppNavHost() {
             // Nested Auth Graph (Screens 3 & 4)
             navigation<Route.AuthGraph>(startDestination = Route.Login) {
                 composable<Route.Login> {
+                    LaunchedEffect(authState.isAuthenticated) {
+                        if (authState.isAuthenticated) {
+                            mainVm.refreshIfAuthenticated()
+                            navController.navigate(Route.MainGraph) {
+                                popUpTo<Route.AuthGraph> { inclusive = true }
+                            }
+                        }
+                    }
                     LoginScreen(
-                        onLoginSuccess = {
+                        authState = authState,
+                        onSignIn = authVm::signIn,
+                        onPreviewBypass = {
+                            mainVm.refreshIfAuthenticated()
                             navController.navigate(Route.MainGraph) {
                                 popUpTo<Route.AuthGraph> { inclusive = true }
                             }
                         },
-                        onNavigateToSignup = { navController.navigate(Route.Signup) }
+                        onNavigateToSignup = {
+                            authVm.clearMessages()
+                            navController.navigate(Route.Signup)
+                        }
                     )
                 }
                 composable<Route.Signup> {
-                    SignupScreen(
-                        onSignupSuccess = {
+                    LaunchedEffect(authState.isAuthenticated) {
+                        if (authState.isAuthenticated) {
+                            mainVm.refreshIfAuthenticated()
                             navController.navigate(Route.MainGraph) {
                                 popUpTo<Route.AuthGraph> { inclusive = true }
                             }
-                        },
-                        onNavigateToLogin = { navController.popBackStack() }
+                        }
+                    }
+                    SignupScreen(
+                        authState = authState,
+                        onSignUp = authVm::signUp,
+                        onNavigateToLogin = {
+                            authVm.clearMessages()
+                            navController.popBackStack()
+                        }
                     )
                 }
             }
@@ -104,6 +143,7 @@ fun AppNavHost() {
             navigation<Route.MainGraph>(startDestination = Route.Home) {
                 composable<Route.Home> {
                     HomeDashboardScreen(
+                        mainState = mainState,
                         onStartUploadWorkflow = { navController.navigate(Route.WorkflowGraph) },
                         onStartUrlWorkflow = {
                             navController.navigate(Route.WorkflowGraph)
@@ -125,6 +165,8 @@ fun AppNavHost() {
 
                 composable<Route.ProjectHistory> {
                     ProjectHistoryScreen(
+                        jobs = mainState.jobs,
+                        statusNotice = mainState.statusNotice,
                         onOpenJob = { jobId -> navController.navigate(Route.ProcessingStatus(jobId)) },
                         onStartNewWorkflow = { navController.navigate(Route.WorkflowGraph) }
                     )
@@ -132,6 +174,8 @@ fun AppNavHost() {
 
                 composable<Route.Downloads> {
                     DownloadsScreen(
+                        downloads = cachedDownloads,
+                        statusNotice = mainState.statusNotice,
                         onOpenPreview = { id -> navController.navigate(Route.VideoPreview(id)) },
                         onStartNewWorkflow = { navController.navigate(Route.WorkflowGraph) }
                     )
@@ -139,9 +183,12 @@ fun AppNavHost() {
 
                 composable<Route.Profile> {
                     UserProfileScreen(
+                        profile = mainState.profile,
+                        isLiveSession = mainState.isLiveSession,
                         onOpenSubscription = { navController.navigate(Route.PremiumSubscription()) },
                         onOpenComingSoon = { module -> navController.navigate(Route.ComingSoon(module.name)) },
                         onLogout = {
+                            authVm.logout()
                             navController.navigate(Route.AuthGraph) {
                                 popUpTo(0) { inclusive = true }
                             }
@@ -274,10 +321,17 @@ fun AppNavHost() {
             composable<Route.ProcessingStatus> { entry ->
                 val args = entry.toRoute<Route.ProcessingStatus>()
                 val stored = PreviewJobStore.get(args.jobId)
+                val processingVm: ProcessingViewModel = hiltViewModel()
+                val liveState by processingVm.uiState.collectAsStateWithLifecycle()
+                LaunchedEffect(args.jobId) {
+                    processingVm.startWatching(args.jobId)
+                }
                 ProcessingStatusScreen(
                     jobId = args.jobId,
                     previewJob = stored?.first,
                     plannedStages = stored?.second.orEmpty(),
+                    liveState = liveState,
+                    onCancel = { processingVm.cancelActiveJob(args.jobId) },
                     onOpenPreviewScreen = { navController.navigate(Route.VideoPreview(args.jobId)) },
                     onBackHome = {
                         navController.navigate(Route.Home) {
@@ -324,6 +378,7 @@ fun AppNavHost() {
                 val args = entry.toRoute<Route.PremiumSubscription>()
                 PremiumSubscriptionScreen(
                     highlightFeature = args.highlightFeature,
+                    plans = mainState.plans,
                     onBack = { navController.popBackStack() }
                 )
             }

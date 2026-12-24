@@ -8,10 +8,20 @@ import com.linguavision.ai.core.database.LanguageDao
 import com.linguavision.ai.core.network.ApiService
 import com.linguavision.ai.core.network.JobWebSocketClient
 import com.linguavision.ai.core.network.dto.AudioExportCreateDto
+import com.linguavision.ai.core.network.dto.AudioExportResponseDto
 import com.linguavision.ai.core.network.dto.CreateJobRequestDto
+import com.linguavision.ai.core.network.dto.DownloadJobDto
 import com.linguavision.ai.core.network.dto.ErrorEnvelopeDto
 import com.linguavision.ai.core.network.dto.InspectDownloadRequestDto
 import com.linguavision.ai.core.network.dto.InspectDownloadResponseDto
+import com.linguavision.ai.core.network.dto.JobEstimateResponseDto
+import com.linguavision.ai.core.network.dto.ProfileUpdateRequestDto
+import com.linguavision.ai.core.network.dto.ProjectCreateRequestDto
+import com.linguavision.ai.core.network.dto.ProjectDto
+import com.linguavision.ai.core.network.dto.PromoteDownloadResponseDto
+import com.linguavision.ai.core.network.dto.StartDownloadRequestDto
+import com.linguavision.ai.core.network.dto.SubscriptionSummaryDto
+import com.linguavision.ai.core.network.dto.UploadCompleteResponseDto
 import com.linguavision.ai.core.network.dto.UploadInitRequestDto
 import com.linguavision.ai.core.network.dto.UploadInitResponseDto
 import com.linguavision.ai.core.network.dto.UploadedVideoDto
@@ -54,8 +64,17 @@ class LinguaVisionRepository @Inject constructor(
 
     suspend fun fetchProfile(): AppResult<UserProfile> = apiCall { api.getProfile().toDomain() }
 
+    suspend fun updateProfile(request: ProfileUpdateRequestDto): AppResult<Unit> =
+        apiCall { api.updateProfile(request); Unit }
+
+    suspend fun requestAccountDeletion(): AppResult<String> =
+        apiCall { api.requestAccountDeletion().status }
+
     suspend fun fetchPlans(): AppResult<List<PlanConfig>> =
         apiCall { api.getPlans().items.map { it.toDomain() } }
+
+    suspend fun fetchMySubscription(): AppResult<SubscriptionSummaryDto> =
+        apiCall { api.getMySubscription() }
 
     suspend fun fetchUsageSummary(): AppResult<UsageSummary> =
         apiCall { api.getUsageSummary().toDomain() }
@@ -66,11 +85,28 @@ class LinguaVisionRepository @Inject constructor(
         dtos.map { it.toDomain() }
     }
 
+    suspend fun listProjects(search: String? = null): AppResult<List<ProjectDto>> =
+        apiCall { api.listProjects(search = search).items }
+
+    suspend fun createProject(title: String, description: String? = null): AppResult<ProjectDto> =
+        apiCall { api.createProject(ProjectCreateRequestDto(title, description)) }
+
+    suspend fun deleteProject(projectId: String): AppResult<Unit> = apiCall {
+        val resp = api.deleteProject(projectId)
+        if (!resp.isSuccessful) throw HttpException(resp)
+    }
+
     suspend fun initUpload(request: UploadInitRequestDto): AppResult<UploadInitResponseDto> =
         apiCall { api.initUpload(request) }
 
-    suspend fun completeUpload(uploadId: String): AppResult<UploadedVideoDto> =
+    suspend fun completeUpload(uploadId: String): AppResult<UploadCompleteResponseDto> =
         apiCall { api.completeUpload(uploadId) }
+
+    suspend fun getUpload(uploadId: String): AppResult<UploadedVideoDto> =
+        apiCall { api.getUpload(uploadId) }
+
+    suspend fun estimateJob(request: CreateJobRequestDto): AppResult<JobEstimateResponseDto> =
+        apiCall { api.estimateJob(request) }
 
     suspend fun createJob(
         request: CreateJobRequestDto,
@@ -86,11 +122,26 @@ class LinguaVisionRepository @Inject constructor(
     suspend fun cancelJob(jobId: String): AppResult<JobSummaryItem> =
         apiCall { api.cancelJob(jobId).toDomain() }
 
+    suspend fun createAudioExport(request: AudioExportCreateDto): AppResult<AudioExportResponseDto> =
+        apiCall { api.createAudioExport(request) }
+
+    suspend fun getAudioExport(exportId: String): AppResult<AudioExportResponseDto> =
+        apiCall { api.getAudioExport(exportId) }
+
     suspend fun inspectDownload(platform: String, url: String): AppResult<InspectDownloadResponseDto> =
         apiCall { api.inspectDownload(InspectDownloadRequestDto(platform, url)) }
 
-    suspend fun createAudioExport(request: AudioExportCreateDto): AppResult<Map<String, String>> =
-        apiCall { api.createAudioExport(request) }
+    suspend fun startDownload(request: StartDownloadRequestDto): AppResult<DownloadJobDto> =
+        apiCall { api.startDownload(request) }
+
+    suspend fun listDownloads(): AppResult<List<DownloadJobDto>> =
+        apiCall { api.listDownloads().items }
+
+    suspend fun getDownload(downloadId: String): AppResult<DownloadJobDto> =
+        apiCall { api.getDownload(downloadId) }
+
+    suspend fun promoteDownloadToUpload(downloadId: String): AppResult<PromoteDownloadResponseDto> =
+        apiCall { api.promoteDownloadToUpload(downloadId) }
 
     fun observeJobProgress(wsUrl: String): Flow<WsJobEventDto> = wsClient.observeJob(wsUrl)
 

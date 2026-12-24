@@ -96,6 +96,30 @@ class SupabaseAuthClient @Inject constructor(
         }.getOrNull()
     }
 
+    /** Revoke active Supabase session server-side; local tokens are cleared by caller regardless. */
+    suspend fun signOut(accessToken: String): AppResult<Unit> {
+        if (!isConfigured || accessToken.isBlank()) return AppResult.Success(Unit)
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url(BuildConfig.SUPABASE_URL.trimEnd('/') + "/auth/v1/logout")
+                    .header("apikey", BuildConfig.SUPABASE_ANON_KEY)
+                    .header("Authorization", "Bearer $accessToken")
+                    .post("{}".toRequestBody("application/json".toMediaType()))
+                    .build()
+                authHttp.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful || resp.code == 401) {
+                        AppResult.Success(Unit)
+                    } else {
+                        AppResult.Error(AppError.Server("SUPABASE_${resp.code}", "Logout request failed."))
+                    }
+                }
+            }.getOrElse { err ->
+                AppResult.Error(AppError.Network(err.message ?: "Unable to reach Supabase logout endpoint."))
+            }
+        }
+    }
+
     private suspend fun postAuth(path: String, payload: String): AppResult<AuthTokens> {
         if (!isConfigured) return notConfiguredError()
         return withContext(Dispatchers.IO) {

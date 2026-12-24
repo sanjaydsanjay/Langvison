@@ -88,7 +88,15 @@ class AuthViewModel @Inject constructor(
     }
 
     fun logout() {
+        val currentToken = sessionManager.getAccessToken()
         sessionManager.clearSession()
         _uiState.update { it.copy(isAuthenticated = false, errorMessage = null, infoMessage = null) }
+        if (!currentToken.isNullOrBlank()) {
+            viewModelScope.launch { authClient.signOut(currentToken) }
+        }
+    }
+
+    fun clearMessages() {
+        _uiState.update { it.copy(errorMessage = null, infoMessage = null) }
     }
 }

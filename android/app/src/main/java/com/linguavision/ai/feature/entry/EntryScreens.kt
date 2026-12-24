@@ -35,12 +35,14 @@ import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import com.linguavision.ai.feature.auth.AuthUiState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -266,13 +268,16 @@ fun OnboardingScreen(onComplete: () -> Unit) {
 // Screen 3: Login
 @Composable
 fun LoginScreen(
-    onLoginSuccess: () -> Unit,
+    authState: AuthUiState = AuthUiState(),
+    onSignIn: (String, String) -> Unit = { _, _ -> },
+    onPreviewBypass: () -> Unit,
     onNavigateToSignup: () -> Unit
 ) {
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
-    var errorMsg by rememberSaveable { mutableStateOf<String?>(null) }
+    var localError by rememberSaveable { mutableStateOf<String?>(null) }
+    val displayError = localError ?: authState.errorMessage
 
     Column(
         modifier = Modifier
@@ -293,12 +298,18 @@ fun LoginScreen(
             style = MaterialTheme.typography.bodyMedium
         )
         Spacer(Modifier.height(18.dp))
-        PreviewModeBanner("UI Preview Mode — Real Supabase Auth connects in the backend integration phase.")
+        PreviewModeBanner(
+            if (authState.isSupabaseConfigured) {
+                "Connected to hosted Supabase Auth. FastAPI video workers require Docker/backend runtime."
+            } else {
+                "Supabase Auth is not configured in BuildConfig — use UI Preview Mode below."
+            }
+        )
         Spacer(Modifier.height(20.dp))
 
         LinguaTextField(
             value = email,
-            onValueChange = { email = it; errorMsg = null },
+            onValueChange = { email = it; localError = null },
             label = "Email address",
             leadingIcon = Icons.Rounded.Email,
             keyboardType = KeyboardType.Email
@@ -306,34 +317,47 @@ fun LoginScreen(
         Spacer(Modifier.height(14.dp))
         LinguaTextField(
             value = password,
-            onValueChange = { password = it; errorMsg = null },
+            onValueChange = { password = it; localError = null },
             label = "Password",
             leadingIcon = Icons.Rounded.Lock,
             isPassword = true,
             passwordVisible = showPassword,
             onTogglePassword = { showPassword = !showPassword }
         )
-        if (errorMsg != null) {
+        if (displayError != null) {
             Spacer(Modifier.height(10.dp))
-            Text(errorMsg!!, style = MaterialTheme.typography.bodyMedium, color = StatusError)
+            Text(displayError, style = MaterialTheme.typography.bodyMedium, color = StatusError)
         }
         Spacer(Modifier.height(22.dp))
-        GradientPrimaryButton(
-            text = "Sign In (Preview)",
-            modifier = Modifier.fillMaxWidth(),
-            onClick = {
-                if (!email.contains("@") || password.length < 6) {
-                    errorMsg = "Enter a valid email and at least 6 characters to continue in preview."
-                } else {
-                    onLoginSuccess()
-                }
+        if (authState.isLoading) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CircularProgressIndicator(color = AccentCyanBright, modifier = Modifier.size(28.dp))
+                Spacer(Modifier.width(12.dp))
+                Text("Signing in...", style = MaterialTheme.typography.bodyMedium)
             }
-        )
+        } else {
+            GradientPrimaryButton(
+                text = if (authState.isSupabaseConfigured) "Sign In" else "Sign In (Unavailable)",
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    if (!email.contains("@") || password.length < 6) {
+                        localError = "Enter a valid email and at least 6 characters."
+                    } else {
+                        onSignIn(email, password)
+                    }
+                }
+            )
+        }
         Spacer(Modifier.height(12.dp))
         SecondaryOutlineButton(
-            text = "Explore UI Preview Without Typing",
+            text = "Continue in UI Preview (Backend Offline)",
             modifier = Modifier.fillMaxWidth(),
-            onClick = onLoginSuccess
+            enabled = !authState.isLoading,
+            onClick = onPreviewBypass
         )
         Spacer(Modifier.height(20.dp))
         Row(
@@ -354,14 +378,16 @@ fun LoginScreen(
 // Screen 4: Signup
 @Composable
 fun SignupScreen(
-    onSignupSuccess: () -> Unit,
+    authState: AuthUiState = AuthUiState(),
+    onSignUp: (String, String, String) -> Unit = { _, _, _ -> },
     onNavigateToLogin: () -> Unit
 ) {
     var fullName by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
-    var errorMsg by rememberSaveable { mutableStateOf<String?>(null) }
+    var localError by rememberSaveable { mutableStateOf<String?>(null) }
+    val displayError = localError ?: authState.errorMessage
 
     Column(
         modifier = Modifier
@@ -387,19 +413,25 @@ fun SignupScreen(
             style = MaterialTheme.typography.bodyMedium
         )
         Spacer(Modifier.height(18.dp))
-        PreviewModeBanner("UI Preview Mode — Account creation is not persisted until Supabase Auth is linked.")
+        PreviewModeBanner(
+            if (authState.isSupabaseConfigured) {
+                "Connected to hosted Supabase Auth. Starter Free plan is auto-created on signup."
+            } else {
+                "Supabase Auth is not configured in BuildConfig."
+            }
+        )
         Spacer(Modifier.height(20.dp))
 
         LinguaTextField(
             value = fullName,
-            onValueChange = { fullName = it; errorMsg = null },
+            onValueChange = { fullName = it; localError = null },
             label = "Full name",
             leadingIcon = Icons.Rounded.Person
         )
         Spacer(Modifier.height(14.dp))
         LinguaTextField(
             value = email,
-            onValueChange = { email = it; errorMsg = null },
+            onValueChange = { email = it; localError = null },
             label = "Email address",
             leadingIcon = Icons.Rounded.Email,
             keyboardType = KeyboardType.Email
@@ -407,29 +439,45 @@ fun SignupScreen(
         Spacer(Modifier.height(14.dp))
         LinguaTextField(
             value = password,
-            onValueChange = { password = it; errorMsg = null },
+            onValueChange = { password = it; localError = null },
             label = "Password (min 8 chars)",
             leadingIcon = Icons.Rounded.Lock,
             isPassword = true,
             passwordVisible = showPassword,
             onTogglePassword = { showPassword = !showPassword }
         )
-        if (errorMsg != null) {
+        if (displayError != null) {
             Spacer(Modifier.height(10.dp))
-            Text(errorMsg!!, style = MaterialTheme.typography.bodyMedium, color = StatusError)
+            Text(displayError, style = MaterialTheme.typography.bodyMedium, color = StatusError)
+        }
+        if (authState.infoMessage != null) {
+            Spacer(Modifier.height(10.dp))
+            Text(authState.infoMessage, style = MaterialTheme.typography.bodyMedium, color = AccentCyanBright)
         }
         Spacer(Modifier.height(22.dp))
-        GradientPrimaryButton(
-            text = "Create Account (Preview)",
-            modifier = Modifier.fillMaxWidth(),
-            onClick = {
-                if (fullName.isBlank() || !email.contains("@") || password.length < 8) {
-                    errorMsg = "Enter your name, a valid email, and an 8+ character password."
-                } else {
-                    onSignupSuccess()
-                }
+        if (authState.isLoading) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CircularProgressIndicator(color = AccentCyanBright, modifier = Modifier.size(28.dp))
+                Spacer(Modifier.width(12.dp))
+                Text("Creating account...", style = MaterialTheme.typography.bodyMedium)
             }
-        )
+        } else {
+            GradientPrimaryButton(
+                text = if (authState.isSupabaseConfigured) "Create Account" else "Sign Up (Unavailable)",
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    if (fullName.isBlank() || !email.contains("@") || password.length < 8) {
+                        localError = "Enter your name, a valid email, and an 8+ character password."
+                    } else {
+                        onSignUp(fullName, email, password)
+                    }
+                }
+            )
+        }
         Spacer(Modifier.height(20.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),

@@ -22,8 +22,8 @@ android {
 
         // Public endpoints only — NEVER store AI keys, HF tokens, or service-role secrets here!
         buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8000/api/v1/\"")
-        buildConfigField("String", "SUPABASE_URL", "\"\"")
-        buildConfigField("String", "SUPABASE_ANON_KEY", "\"\"")
+        buildConfigField("String", "SUPABASE_URL", "\"https://yhszhwmihfjfoprzlkrd.supabase.co\"")
+        buildConfigField("String", "SUPABASE_ANON_KEY", "\"sb_publishable_ke7jXqS28Nq0BHmFmn8uYQ_OYg4JJtq\"")
         buildConfigField("Boolean", "UI_PREVIEW_MODE", "true")
     }
 

@@ -58,10 +58,12 @@ import com.linguavision.ai.core.designsystem.theme.TextSecondary
 import com.linguavision.ai.domain.model.ComingSoonFeature
 import com.linguavision.ai.domain.model.JobSummaryItem
 import com.linguavision.ai.domain.repository.PreviewCatalog
+import com.linguavision.ai.feature.main.MainAppUiState
 
 // Screen 5: Home Dashboard
 @Composable
 fun HomeDashboardScreen(
+    mainState: MainAppUiState = MainAppUiState(),
     onStartUploadWorkflow: () -> Unit,
     onStartUrlWorkflow: () -> Unit,
     onOpenAudioExtract: () -> Unit,
@@ -71,8 +73,8 @@ fun HomeDashboardScreen(
     onOpenJob: (String) -> Unit,
     onOpenComingSoon: (ComingSoonFeature) -> Unit
 ) {
-    val usage = PreviewCatalog.sampleUsage
-    val recentJobs = PreviewCatalog.sampleJobs
+    val usage = mainState.usage
+    val recentJobs = mainState.jobs
 
     LazyColumn(
         modifier = Modifier
@@ -105,7 +107,10 @@ fun HomeDashboardScreen(
         }
 
         item {
-            PreviewModeBanner()
+            PreviewModeBanner(
+                mainState.statusNotice
+                    ?: "Connected to LinguaVision API — ${mainState.profile.planTier.displayName} Plan."
+            )
         }
 
         item {

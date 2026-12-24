@@ -1,11 +1,13 @@
 # LinguaVision AI
 
-AI-powered multilingual video translation, dubbing, subtitle generation, video quality conversion, device optimization, audio extraction, and authorized media downloading — built as a **100% native Android Kotlin application** (`Jetpack Compose` + `Material 3`) with a separate modular **Python FastAPI + Celery + AI** backend.
+AI-powered multilingual video translation, dubbing, subtitle generation, video quality conversion, device optimization, audio extraction, and authorized media downloading — built as a **100% native Android Kotlin application** (`Jetpack Compose` + `Material 3`) with a **hosted Supabase backend** (Auth, PostgreSQL/RLS, private Storage, Realtime) and a modular **Python FastAPI + Celery + AI** media backend.
 
-## Project Status
+## Project Status (Phase 4 Complete — Pre-AI Runtime)
 
-- **Phase 0 (Done):** Complete engineering specs under [`docs/`](docs/) and persistent log in [`MEMORY.md`](MEMORY.md).
-- **Current Stage:** **Frontend-First Android Kotlin Build** — scaffolding the native Kotlin Compose app with Dark Navy + Purple/Cyan Material 3 design system, type-safe navigation across all 21 screens, and clean Repository interfaces backed by clearly labeled **UI Preview Mode** data until the backend APIs and AI workers are connected.
+- **Android Kotlin App (`android/`):** All 21 Material 3 screens built & wired to Hilt ViewModels (`AuthViewModel`, `MainAppViewModel`, `WorkflowViewModel`, `ProcessingViewModel`), `SupabaseAuthClient` (live hosted Auth + Keystore AES-256-GCM + single-flight `TokenAuthenticator`), Retrofit `ApiService` (exact implemented FastAPI routes), Room offline cache, WorkManager streaming upload/download, `JobWebSocketClient`, and Media3 `ExoPlayer` preview.
+- **Hosted Supabase (`yhszhwmihfjfoprzlkrd`):** Connected & migrated via `supabase/migrations/20261223141058_linguavision_initial_schema.sql` — 13/13 tables with RLS enabled, `free`/`premium` plan configs, 8 Indic/EN languages, `linguavision-private` bucket, signup trigger, and Realtime (`video_jobs`, `download_jobs`). **Source of truth for hosted DB is `supabase/migrations/`** (do not re-run Alembic `0001–0003` over it).
+- **Python Backend (`backend/`):** Modular FastAPI + Celery + FFmpeg/FFprobe + SSRF/magic-byte guards + Phase 3 conditional 10-stage DAG orchestrator (linted with Ruff, 32 unit tests). **Live Docker/WSL runtime is currently blocked** while Windows WSL/Docker is being repaired.
+- **GitHub Actions CI (`.github/workflows/ci.yml`):** Verified green across Backend (`ruff`, `compileall`, `unittest`, FastAPI import), Android (`JDK 17`, `Gradle 8.10.2`, unit tests + debug APK upload), and Secret Hygiene scan.
 
 ## Documentation Index
 
@@ -18,12 +20,41 @@ AI-powered multilingual video translation, dubbing, subtitle generation, video q
 7. [`docs/PROJECT_STRUCTURE.md`](docs/PROJECT_STRUCTURE.md) — Monorepo folder structure
 8. [`docs/NAVIGATION.md`](docs/NAVIGATION.md) — Type-safe Compose Navigation graph for all 21 screens
 9. [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md) — Phased roadmap
-10. [`docs/DEVELOPMENT_TASKS.md`](docs/DEVELOPMENT_TASKS.md) — Trackable phase-wise task list
+10. [`docs/DEVELOPMENT_TASKS.md`](docs/DEVELOPMENT_TASKS.md) — Trackable phase-wise task list + unimplemented API backlog
 
-## Opening the Android Project
+## Windows Setup Instructions (Android Studio)
 
-1. Open `android/` in **Android Studio** (Ladybug / Meerkat or newer with JDK 17/21).
-2. Let Gradle sync using the Version Catalog (`android/gradle/libs.versions.toml`).
-3. Run the `app` configuration on an Android emulator or device (`minSdk 26`, `targetSdk 35`).
+1. Install **Android Studio** (Ladybug / Meerkat or newer — bundles JDK 17/21 and Android SDK).
+2. Inside Android Studio **SDK Manager**, install **Android SDK Platform 35** and **Build-Tools 35.x**.
+3. Open the `android/` folder in Android Studio and wait for Gradle sync (`gradle/libs.versions.toml`).
+4. Create an Android Emulator (API 26–35) or plug in a phone with USB Debugging enabled, then press **Run (`app`)**.
+5. Optional CLI build after Android Studio sets up JDK & SDK:
+   ```powershell
+   $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
+   $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+   cd android
+   gradle testDebugUnitTest assembleDebug
+   ```
+   *(Public `SUPABASE_URL` and `sb_publishable_...` key are already configured in `android/app/build.gradle.kts`. Never place service-role keys, DB passwords, or AI API keys in Android code.)*
 
-> **Preview Mode Notice:** Before the FastAPI backend & AI workers are connected, unlinked actions (login session, sample projects, job preview) are clearly labeled **UI Preview Mode** and never fabricate real AI translation results.
+## Local Secrets Setup (`.env` — Never Committed)
+
+Fill in your private values locally in `.env` (gitignored):
+- `SUPABASE_SERVICE_ROLE_KEY`: Supabase Dashboard → Project Settings → API Keys
+- `[YOUR-DATABASE-PASSWORD]` in `DATABASE_URL` / `DATABASE_SYNC_URL`: Supabase Dashboard → Database Settings (uses Session Pooler for IPv4 networks)
+- *(Optional)* `S3_ACCESS_KEY` / `S3_SECRET_KEY`: Storage Settings → S3 Access Keys
+
+## Backend Requirements Not Yet Implemented (Tracked vs `docs/API_DOCUMENTATION.md`)
+
+Android `ApiService.kt` intentionally maps **only** implemented FastAPI endpoints. Remaining doc-planned routes needed before full feature parity:
+- `POST /api/v1/uploads/from-url`
+- `POST /api/v1/jobs/{job_id}/retry`
+- `GET /api/v1/jobs/{job_id}/subtitles`
+- `GET /api/v1/outputs/videos`, `GET /api/v1/outputs/videos/{id}/signed-url`, `GET /api/v1/outputs/subtitles/{id}/signed-url`
+- `GET /api/v1/audio-exports`, `DELETE /api/v1/audio-exports/{export_id}`
+
+## Remaining Blockers (WSL / Docker & Local Toolchains)
+
+- **Windows WSL / Docker repair:** Backend runtime stack (`redis`, `api`, `worker-media`, `worker-downloads`, `beat`), FFmpeg transcoding, live WebSocket streaming, and backend integration tests cannot run locally until Docker is ready.
+- **Android Studio / JDK / SDK:** Not installed on this machine locally — Debug APK and unit tests are currently verified on **GitHub Actions CI**.
+- **Phase 5 (AI Models):** Live `faster-whisper`, `IndicTrans2`, `Indic Parler-TTS`, `Demucs`, and `pyannote.audio` inference remain intentionally unstarted until core backend runtime verification finishes.
