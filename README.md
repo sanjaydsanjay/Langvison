@@ -2,11 +2,11 @@
 
 AI-powered multilingual video translation, dubbing, subtitle generation, video quality conversion, device optimization, audio extraction, and authorized media downloading — built as a **100% native Android Kotlin application** (`Jetpack Compose` + `Material 3`) with a **hosted Supabase backend** (Auth, PostgreSQL/RLS, private Storage, Realtime) and a modular **Python FastAPI + Celery + AI** media backend.
 
-## Project Status (Phase 5 Code Complete — Pre-AI Runtime, Docker/WSL Blocked)
+## Project Status (Phase 5B Complete — Pre-AI Runtime, Docker/WSL Updating)
 
-- **Android Kotlin App (`android/`):** All 21 Material 3 screens built & wired to Hilt ViewModels (`AuthViewModel`, `MainAppViewModel`, `WorkflowViewModel`, `ProcessingViewModel`), `SupabaseAuthClient` (live hosted Auth + Keystore AES-256-GCM + single-flight `TokenAuthenticator`), Retrofit `ApiService` (exact implemented FastAPI routes including `T4.GAP1`–`T4.GAP5`), Room offline cache, WorkManager streaming upload/download, `JobWebSocketClient`, and Media3 `ExoPlayer` preview.
+- **Android Kotlin App (`android/`):** All 21 Material 3 screens built & wired to Hilt ViewModels (`AuthViewModel` w/ reactive session-expiry redirect, `MainAppViewModel` w/ logout state reset & duplicate-refresh guard, `WorkflowViewModel`, `ProcessingViewModel` w/ WS canonical `state` + retry + cancel + polling backoff), `SupabaseAuthClient` (GoTrue v2 error handling + Keystore AES-256-GCM + single-flight `TokenAuthenticator`), Retrofit `ApiService` (full REST parity for core endpoints incl. `T4.GAP1`–`T4.GAP6`), Room offline cache, WorkManager streaming upload/download, `JobWebSocketClient`, and Media3 `ExoPlayer` preview.
 - **Hosted Supabase (`yhszhwmihfjfoprzlkrd`):** Connected & migrated via `supabase/migrations/20261223141058_linguavision_initial_schema.sql` — 13/13 tables with RLS enabled, `free`/`premium` plan configs, 8 Indic/EN languages, `linguavision-private` bucket, signup trigger, and Realtime (`video_jobs`, `download_jobs`). **Source of truth for hosted DB is `supabase/migrations/`** (do not re-run Alembic `0001–0003` over it).
-- **Python Backend (`backend/`):** Modular FastAPI + Celery + FFmpeg/FFprobe + hardened SSRF/redirect/path-traversal/storage-owner/retry guards + canonical WebSocket states (`queued | uploading | processing | completed | failed | cancelled`, zero fake progress) + `T4.GAP1`–`T4.GAP5` closed (`uploads/from-url`, `jobs/{id}/retry`, `jobs/{id}/subtitles`, `outputs/*`, `audio-exports` list/delete). **Live Docker/WSL runtime is currently blocked** while Windows WSL/Docker is being repaired.
+- **Python Backend (`backend/`):** Modular FastAPI + Celery + FFmpeg/FFprobe + hardened SSRF (`not ip.is_global`, IPv4-mapped IPv6, redirect revalidation), `project_id`/storage-key ownership checks, upload idempotency, retry guards, terminal-only `DELETE /jobs/{id}`, canonical WebSocket states (`queued | uploading | processing | completed | failed | cancelled`, zero fake progress). **Live Docker/WSL runtime is currently blocked** while WSL updates to `3.0.5`.
 - **GitHub Actions CI (`.github/workflows/ci.yml`):** Automated Backend (`ruff`, `compileall`, `unittest`, FastAPI import), Android (`JDK 17`, `Gradle 8.10.2`, unit tests + debug APK upload), and Secret Hygiene scan.
 
 ## Documentation Index
@@ -53,9 +53,14 @@ Android `ApiService.kt` intentionally maps **only** implemented FastAPI endpoint
   - `GET /api/v1/jobs/{job_id}/subtitles` (owner-checked, short-lived signed URLs)
   - `GET /api/v1/outputs/videos`, `GET /api/v1/outputs/videos/{id}/signed-url`, `GET /api/v1/outputs/subtitles/{id}/signed-url`
   - `GET /api/v1/audio-exports`, `DELETE /api/v1/audio-exports/{export_id}` (`409` while `processing`, owner-validated storage cleanup)
-- **Remaining Minor Contract Gaps:**
-  - `DELETE /api/v1/jobs/{job_id}` is listed in `docs/API_DOCUMENTATION.md` but not yet implemented in FastAPI (intentionally omitted from Android `ApiService.kt`).
-  - `GET /api/v1/health/live`, `GET /api/v1/health/ready`, and `GET /api/v1/capabilities` exist on FastAPI but are not yet wired in Android `ApiService.kt`.
+- **Closed in Phase 5B (`T4.GAP6`):**
+  - `DELETE /api/v1/jobs/{job_id}` (terminal-only `409` guard + owner-validated cleanup of `GeneratedVideo` & `Subtitle` storage objects; matched in Android `ApiService.kt`).
+  - Optional `?lang_code=` and `?format=` filters on `GET /api/v1/jobs/{job_id}/subtitles`.
+- **Known Limitations & Remaining Optional Mappings:**
+  - `GET /api/v1/health/live`, `GET /api/v1/health/ready`, and `GET /api/v1/capabilities` exist on FastAPI but are not yet wired in Android `ApiService.kt` (no UI consumer yet).
+  - Atomic PostgreSQL `usage_records` quota reservation in `POST /jobs` (pure check exists in `video_jobs/quota.py`) awaits live PostgreSQL transactional concurrency testing.
+  - `POST /uploads/from-url` and `POST /downloads/inspect` use `HEAD` preflight (CDNs returning `405` to `HEAD` are rejected safely rather than weakening SSRF validation).
+  - Android Screen 17 (`Audio Extraction`) and Screen 18 (`Social Media Downloader`) await live backend integration (`T2.13` / `T2.14`) once Docker is operational.
 
 ## Remaining Blockers (WSL / Docker & Local Toolchains)
 

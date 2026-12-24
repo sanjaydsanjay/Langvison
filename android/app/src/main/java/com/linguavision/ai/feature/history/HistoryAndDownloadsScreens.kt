@@ -44,6 +44,7 @@ import com.linguavision.ai.core.designsystem.theme.NavyGlowBackground
 import com.linguavision.ai.core.designsystem.theme.NavySurface
 import com.linguavision.ai.core.designsystem.theme.TextPrimary
 import com.linguavision.ai.domain.model.DownloadedMediaItem
+import com.linguavision.ai.domain.model.JobStatus
 import com.linguavision.ai.domain.model.JobSummaryItem
 import com.linguavision.ai.domain.repository.PreviewCatalog
 import com.linguavision.ai.feature.home.RecentJobCard
@@ -52,11 +53,12 @@ import com.linguavision.ai.feature.home.RecentJobCard
 @Composable
 fun DownloadsScreen(
     downloads: List<DownloadedMediaItem> = PreviewCatalog.sampleDownloads,
+    isLiveSession: Boolean = false,
     statusNotice: String? = null,
     onOpenPreview: (String) -> Unit,
     onStartNewWorkflow: () -> Unit
 ) {
-    val visibleDownloads = downloads.ifEmpty { PreviewCatalog.sampleDownloads }
+    val visibleDownloads = if (isLiveSession) downloads else downloads.ifEmpty { PreviewCatalog.sampleDownloads }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -77,22 +79,35 @@ fun DownloadsScreen(
             contentPadding = PaddingValues(bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(visibleDownloads) { item ->
-                GlassCard(onClick = { onOpenPreview(item.id) }) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Rounded.DownloadDone, null, tint = AccentCyanBright)
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text(item.title, style = MaterialTheme.typography.titleMedium)
-                                Text("${item.kind} · ${item.formatLabel} · ${item.sizeLabel}", style = MaterialTheme.typography.labelMedium)
+            if (visibleDownloads.isEmpty()) {
+                item {
+                    GlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Text("No downloads yet", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Completed videos, audio exports, and SRT/VTT files saved to your device appear here.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            } else {
+                items(visibleDownloads) { item ->
+                    GlassCard(onClick = { onOpenPreview(item.id) }) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Rounded.DownloadDone, null, tint = AccentCyanBright)
+                                Spacer(Modifier.width(12.dp))
+                                Column {
+                                    Text(item.title, style = MaterialTheme.typography.titleMedium)
+                                    Text("${item.kind} · ${item.formatLabel} · ${item.sizeLabel}", style = MaterialTheme.typography.labelMedium)
+                                }
                             }
+                            StatusPill(item.savedDateLabel, color = AccentCyan)
                         }
-                        StatusPill(item.savedDateLabel, color = AccentCyan)
                     }
                 }
             }
@@ -167,8 +182,23 @@ fun ProjectHistoryScreen(
         Spacer(Modifier.height(12.dp))
 
         val filtered = when (selectedFilter) {
-            "All", "Preview" -> allJobs
-            else -> emptyList()
+            "All" -> allJobs
+            "Preview" -> allJobs.filter { it.isPreviewData || it.status == JobStatus.PREVIEW_READY }
+            "Completed" -> allJobs.filter { it.status == JobStatus.COMPLETED }
+            "Processing" -> allJobs.filter {
+                it.status in setOf(
+                    JobStatus.QUEUED,
+                    JobStatus.PROBING,
+                    JobStatus.EXTRACTING_AUDIO,
+                    JobStatus.TRANSCRIBING,
+                    JobStatus.TRANSLATING,
+                    JobStatus.SYNTHESIZING_TTS,
+                    JobStatus.GENERATING_SUBTITLES,
+                    JobStatus.RENDERING
+                )
+            }
+            "Failed" -> allJobs.filter { it.status == JobStatus.FAILED || it.status == JobStatus.CANCELLED }
+            else -> allJobs
         }
 
         if (filtered.isEmpty()) {

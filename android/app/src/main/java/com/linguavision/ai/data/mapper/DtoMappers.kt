@@ -130,21 +130,23 @@ fun CachedDownloadEntity.toDomain(): DownloadedMediaItem = DownloadedMediaItem(
     isPreviewData = false
 )
 
+fun mapRawJobStatus(raw: String?): JobStatus? = when (raw) {
+    "queued" -> JobStatus.QUEUED
+    "pending_upload", "uploaded", "uploading", "probing" -> JobStatus.PROBING
+    "extracting_audio", "separating_audio", "diarizing" -> JobStatus.EXTRACTING_AUDIO
+    "transcribing", "aligning", "preprocessing_nlp" -> JobStatus.TRANSCRIBING
+    "translating" -> JobStatus.TRANSLATING
+    "synthesizing_tts", "syncing_audio" -> JobStatus.SYNTHESIZING_TTS
+    "generating_subtitles" -> JobStatus.GENERATING_SUBTITLES
+    "rendering", "uploading_output" -> JobStatus.RENDERING
+    "completed" -> JobStatus.COMPLETED
+    "failed" -> JobStatus.FAILED
+    "cancelled" -> JobStatus.CANCELLED
+    else -> null
+}
+
 fun VideoJobDto.toDomain(): JobSummaryItem {
-    val mappedStatus = when (status) {
-        "queued" -> JobStatus.QUEUED
-        "probing" -> JobStatus.PROBING
-        "extracting_audio", "separating_audio", "diarizing" -> JobStatus.EXTRACTING_AUDIO
-        "transcribing", "aligning", "preprocessing_nlp" -> JobStatus.TRANSCRIBING
-        "translating" -> JobStatus.TRANSLATING
-        "synthesizing_tts", "syncing_audio" -> JobStatus.SYNTHESIZING_TTS
-        "generating_subtitles" -> JobStatus.GENERATING_SUBTITLES
-        "rendering", "uploading_output" -> JobStatus.RENDERING
-        "completed" -> JobStatus.COMPLETED
-        "failed" -> JobStatus.FAILED
-        "cancelled" -> JobStatus.CANCELLED
-        else -> JobStatus.QUEUED
-    }
+    val mappedStatus = mapRawJobStatus(status) ?: mapRawJobStatus(state) ?: JobStatus.QUEUED
     return JobSummaryItem(
         id = jobId,
         title = "Job ${jobId.take(8)}",

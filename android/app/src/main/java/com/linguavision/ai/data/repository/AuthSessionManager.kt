@@ -3,6 +3,7 @@ package com.linguavision.ai.data.repository
 import com.linguavision.ai.core.datastore.UserPrefsDataStore
 import com.linguavision.ai.core.security.SecureTokenStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -17,6 +18,7 @@ class AuthSessionManager @Inject constructor(
 ) {
     val onboardingDone: Flow<Boolean> = prefs.onboardingDone
     val lastTargetLang: Flow<String> = prefs.lastTargetLang
+    val sessionActive: StateFlow<Boolean> = tokenStore.sessionActive
 
     fun hasActiveSession(): Boolean = !tokenStore.getAccessToken().isNullOrBlank()
 

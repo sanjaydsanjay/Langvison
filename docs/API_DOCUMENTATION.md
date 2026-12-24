@@ -167,7 +167,8 @@ List endpoints accept `?limit=20&cursor=<opaque_cursor>` (max `limit=100`):
 | `POST` | `/api/v1/uploads/{upload_id}/complete` | Bearer | Verify object exists + leading magic bytes, enqueue FFprobe metadata probe |
 | `POST` | `/api/v1/uploads/from-url` | Bearer | Submit authorized direct video URL for SSRF-checked ingest into `uploaded_videos` |
 | `GET` | `/api/v1/uploads/{upload_id}` | Bearer | Upload status + FFprobe metadata + detected language |
-| `DELETE` | `/api/v1/uploads/{upload_id}` | Bearer | Delete upload & private storage object |
+| `POST` | `/api/v1/uploads/from-url` | Bearer | Ingest direct authorized video URL (SSRF + redirect + MIME/size checks; async `downloads` worker) |
+| `DELETE` | `/api/v1/uploads/{upload_id}` | Bearer | Delete upload & owner-validated private storage object (`409` while `probing`) |
 
 ```json
 // POST /api/v1/uploads/init -> Request
@@ -196,8 +197,8 @@ List endpoints accept `?limit=20&cursor=<opaque_cursor>` (max `limit=100`):
 | `GET` | `/api/v1/jobs` | Bearer | Paginated job history (`?status=&project_id=&search=`) |
 | `GET` | `/api/v1/jobs/{job_id}` | Bearer | Full job state, stage progress, `translation_jobs` diagnostics, signed output URLs |
 | `POST` | `/api/v1/jobs/{job_id}/cancel` | Bearer | Request cooperative cancellation & terminate running subprocess |
-| `POST` | `/api/v1/jobs/{job_id}/retry` | Bearer | Retry eligible `failed`/`cancelled` job with same config |
-| `DELETE` | `/api/v1/jobs/{job_id}` | Bearer | Delete job record & associated output objects |
+| `POST` | `/api/v1/jobs/{job_id}/retry` | Bearer | Row-locked retry of eligible `failed`/`cancelled` job (max `3` retries; checks AI provider config) |
+| `DELETE` | `/api/v1/jobs/{job_id}` | Bearer | Delete terminal job record (`completed`/`failed`/`cancelled`) & owner-validated output objects |
 
 ```json
 // POST /api/v1/jobs -> Request (all 4 features optional; at least 1 required!)
@@ -258,7 +259,7 @@ List endpoints accept `?limit=20&cursor=<opaque_cursor>` (max `limit=100`):
 | `GET` | `/api/v1/outputs/videos` | Bearer | List user's generated videos with expiring preview/download signed URLs |
 | `GET` | `/api/v1/outputs/videos/{id}/signed-url` | Bearer | Issue fresh 60-min signed GET URL (`?disposition=inline\|attachment`) |
 | `GET` | `/api/v1/outputs/subtitles/{id}/signed-url` | Bearer | Issue fresh signed GET URL for `SRT` or `VTT` export |
-| `GET` | `/api/v1/jobs/{job_id}/subtitles` | Bearer | List subtitle files linked to a job |
+| `GET` | `/api/v1/jobs/{job_id}/subtitles` | Bearer | List subtitle files linked to a job (optional `?lang_code=&format=`) |
 
 ### 2.9 Audio Extraction Module
 | Method | Path | Auth | Description |
@@ -305,6 +306,8 @@ List endpoints accept `?limit=20&cursor=<opaque_cursor>` (max `limit=100`):
 ```
 
 ### Server → Client Frames
+All server frames also include canonical `state`: `queued | uploading | processing | completed | failed | cancelled` alongside granular `status` (zero artificial progress percentages).
+
 ```json
 // 1. Initial snapshot immediately after auth
 {

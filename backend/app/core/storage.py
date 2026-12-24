@@ -47,6 +47,8 @@ def get_s3_client():
 
 
 def create_presigned_put(storage_key: str, mime_type: str) -> tuple[str, datetime]:
+    if ".." in storage_key or "\\" in storage_key or not storage_key.startswith("uploads/"):
+        raise AppError("FORBIDDEN", "Invalid upload storage key.", status_code=403)
     s = get_settings()
     expires_at = datetime.now(UTC) + timedelta(seconds=s.signed_put_ttl_sec)
     url = get_s3_client().generate_presigned_url(

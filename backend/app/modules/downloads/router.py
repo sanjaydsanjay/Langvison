@@ -11,7 +11,12 @@ from app.core.exceptions import AppError
 from app.core.rate_limit import rate_limit
 from app.core.security import CurrentUserDep
 from app.core.ssrf import safe_head_with_redirects
-from app.core.storage import create_presigned_get, delete_object
+from app.core.storage import (
+    create_presigned_get,
+    delete_object,
+    sanitize_filename,
+    validate_storage_key_owner,
+)
 from app.db.models import DownloadJob, UploadedVideo
 from app.db.session import DbSessionDep
 from app.modules.users.router import get_active_plan_for_user
@@ -117,7 +122,9 @@ async def inspect_download_url(
         platform=body.platform,
         source_url=final_url,
         authorization_mode="direct_permitted",
-        title=final_url.rsplit("/", 1)[-1][:120] or "authorized_media.mp4",
+        title=sanitize_filename(
+            final_url.rsplit("/", 1)[-1][:120], fallback="authorized_media.mp4"
+        ),
         file_size_bytes=file_size,
         mime_type=content_type,
         status="ready_formats",
@@ -210,6 +217,7 @@ async def get_download(
         raise AppError("NOT_FOUND", "Download job not found.", status_code=404)
     signed_url = None
     if job.status == "completed" and job.storage_key:
+        validate_storage_key_owner(job.storage_key, str(user.id))
         signed_url, _ = create_presigned_get(
             job.storage_key, job.title or "media.mp4", "attachment"
         )
@@ -276,7 +284,14 @@ async def delete_download(
     ).scalar_one_or_none()
     if job is None:
         raise AppError("NOT_FOUND", "Download job not found.", status_code=404)
+    if job.status in ("queued", "downloading"):
+        raise AppError(
+            "CONFLICT",
+            f"Cannot delete a download job while it is '{job.status}'.",
+            status_code=409,
+        )
     if job.storage_key and not job.promoted_upload_id:
+        validate_storage_key_owner(job.storage_key, str(user.id))
         delete_object(job.storage_key)
     await db.delete(job)
     await db.commit()

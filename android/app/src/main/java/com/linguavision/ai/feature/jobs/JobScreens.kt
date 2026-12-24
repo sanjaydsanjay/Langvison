@@ -54,6 +54,7 @@ import com.linguavision.ai.core.designsystem.theme.NavyGlowBackground
 import com.linguavision.ai.core.designsystem.theme.NavySurfaceBorder
 import com.linguavision.ai.core.designsystem.theme.StatusWarning
 import com.linguavision.ai.core.designsystem.theme.TextPrimary
+import com.linguavision.ai.domain.model.JobStatus
 import com.linguavision.ai.domain.model.JobSummaryItem
 
 // Screen 13: Processing Status (Honest — ZERO fake progress!)
@@ -64,16 +65,24 @@ fun ProcessingStatusScreen(
     plannedStages: List<String>,
     liveState: LiveProcessingUiState? = null,
     onCancel: () -> Unit = {},
+    onRetry: () -> Unit = {},
     onOpenPreviewScreen: () -> Unit,
     onBackHome: () -> Unit
 ) {
     val displayPct = liveState?.progressPercent ?: 0f
     val displayMessage = liveState?.errorMessage ?: liveState?.stageMessage
         ?: "Real-time WebSocket progress streams here when connected."
+    val isLiveMode = liveState?.previewModeNotice == false
+    val isTerminal = liveState?.status in setOf(
+        JobStatus.COMPLETED,
+        JobStatus.FAILED,
+        JobStatus.CANCELLED
+    )
+    val canRetry = isLiveMode && liveState?.status in setOf(JobStatus.FAILED, JobStatus.CANCELLED)
     val statusBadge = when {
         liveState?.usingPollingFallback == true -> "Polling Fallback"
         liveState?.isLiveConnected == true -> "Live WS"
-        liveState?.previewModeNotice == false -> liveState.status.label
+        isLiveMode -> liveState?.status?.label ?: "Queued"
         else -> "Waiting Backend"
     }
     Column(
@@ -94,11 +103,13 @@ fun ProcessingStatusScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item {
-                PreviewModeBanner(
-                    "Honest Status: FastAPI/Celery/AI workers are not connected in Preview Mode, " +
-                        "so progress stays at 0% instead of simulating fake AI processing."
-                )
+            if (!isLiveMode) {
+                item {
+                    PreviewModeBanner(
+                        "Honest Status: FastAPI/Celery/AI workers are not connected in Preview Mode, " +
+                            "so progress stays at 0% instead of simulating fake AI processing."
+                    )
+                }
             }
             item {
                 GlassCard(selected = true) {
@@ -129,14 +140,26 @@ fun ProcessingStatusScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        if (displayPct > 0f) "${displayPct.toInt()}% — $displayMessage" else "0% — Awaiting real worker connection",
+                        when {
+                            displayPct > 0f -> "${displayPct.toInt()}% — $displayMessage"
+                            isLiveMode -> "0% — $displayMessage"
+                            else -> "0% — Awaiting real worker connection"
+                        },
                         style = MaterialTheme.typography.labelSmall
                     )
-                    if (liveState?.isLiveConnected == true) {
+                    if (isLiveMode && !isTerminal) {
                         Spacer(Modifier.height(10.dp))
                         SecondaryOutlineButton(
                             text = "Cancel Active Job",
                             onClick = onCancel,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (canRetry) {
+                        Spacer(Modifier.height(10.dp))
+                        GradientPrimaryButton(
+                            text = "Retry Job",
+                            onClick = onRetry,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }

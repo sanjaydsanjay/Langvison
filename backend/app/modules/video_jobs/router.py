@@ -11,7 +11,7 @@ from app.core.exceptions import AppError, ProviderNotConfiguredError
 from app.core.rate_limit import rate_limit
 from app.core.security import CurrentUserDep
 from app.core.storage import create_presigned_get, validate_storage_key_owner
-from app.db.models import Subtitle, UploadedVideo, VideoJob
+from app.db.models import GeneratedVideo, Project, Subtitle, UploadedVideo, VideoJob
 from app.db.session import DbSessionDep
 from app.modules.users.router import get_active_plan_for_user
 from app.modules.video_jobs.planner import JobPlanRequest, build_execution_plan
@@ -19,6 +19,11 @@ from app.modules.video_jobs.retry import (
     evaluate_retry_eligibility,
     record_retry_attempt,
 )
+from app.modules.video_jobs.validation import (
+    can_delete_video_job,
+    validate_job_language_and_formats,
+)
+from app.modules.ws.states import to_canonical_job_state
 
 router = APIRouter(prefix="/jobs", tags=["video_jobs"])
 
@@ -58,6 +63,15 @@ def _validate_entitlements_and_flags(body: CreateJobRequest, plan) -> None:
             "Enable at least one processing feature "
             "(voice, subtitles, quality, or device optimization).",
         )
+    ok_langs, lang_err = validate_job_language_and_formats(
+        body.enable_voice_translation,
+        body.target_voice_lang,
+        body.enable_subtitles,
+        body.target_subtitle_lang,
+        body.subtitle_formats,
+    )
+    if not ok_langs:
+        raise AppError("VALIDATION_ERROR", lang_err or "Invalid language or subtitle format.")
     if body.enable_quality_conversion and body.target_quality not in plan.allowed_resolutions:
         raise AppError(
             "FORBIDDEN",
@@ -97,13 +111,13 @@ def _validate_entitlements_and_flags(body: CreateJobRequest, plan) -> None:
         )
 
 
-def _assert_ai_providers_configured(body: CreateJobRequest) -> None:
+def _assert_ai_providers_configured(enable_voice_translation: bool, enable_subtitles: bool) -> None:
     s = get_settings()
-    if (body.enable_voice_translation or body.enable_subtitles) and s.asr_provider == "none":
+    if (enable_voice_translation or enable_subtitles) and s.asr_provider == "none":
         raise ProviderNotConfiguredError(
             "ASR (Whisper)", "Set ASR_PROVIDER and run worker-ai (Phase 3)."
         )
-    if body.enable_voice_translation:
+    if enable_voice_translation:
         if s.translation_provider == "none":
             raise ProviderNotConfiguredError(
                 "Translation (IndicTrans2)", "Set TRANSLATION_PROVIDER (Phase 3)."
@@ -120,6 +134,7 @@ def _serialize_job(j: VideoJob) -> dict:
         "job_id": str(j.id),
         "project_id": str(j.project_id) if j.project_id else None,
         "uploaded_video_id": str(j.uploaded_video_id),
+        "state": to_canonical_job_state(j.status),
         "status": j.status,
         "queue_name": j.queue_name,
         "progress_percent": float(j.progress_percent),
@@ -191,7 +206,16 @@ async def create_job(
 ) -> dict:
     _, plan = await get_active_plan_for_user(db, user)
     _validate_entitlements_and_flags(body, plan)
-    _assert_ai_providers_configured(body)
+    _assert_ai_providers_configured(body.enable_voice_translation, body.enable_subtitles)
+
+    if body.project_id:
+        proj = (
+            await db.execute(
+                select(Project).where(Project.id == body.project_id, Project.user_id == user.id)
+            )
+        ).scalar_one_or_none()
+        if proj is None:
+            raise AppError("NOT_FOUND", "Target project not found.", status_code=404)
 
     if idempotency_key:
         existing = (
@@ -215,6 +239,13 @@ async def create_job(
     ).scalar_one_or_none()
     if video is None:
         raise AppError("NOT_FOUND", "Uploaded video not found.", status_code=404)
+    if video.upload_status != "ready":
+        raise AppError(
+            "CONFLICT",
+            "Uploaded video must be in 'ready' state before processing "
+            f"(got '{video.upload_status}').",
+            status_code=409,
+        )
 
     plan_res = build_execution_plan(
         JobPlanRequest(
@@ -352,6 +383,7 @@ async def retry_job(
     if not allowed:
         raise AppError("CONFLICT", reason or "Job is not eligible for retry.", status_code=409)
 
+    _assert_ai_providers_configured(job.enable_voice_translation, job.enable_subtitles)
     updated_opts, new_count = record_retry_attempt(current_opts, job.error_code, job.error_message)
     job.pipeline_options_json = updated_opts
     job.status = "queued"
@@ -376,11 +408,63 @@ async def retry_job(
     return payload
 
 
+@router.delete("/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_job(
+    job_id: UUID,
+    user: CurrentUserDep,
+    db: DbSessionDep,
+) -> None:
+    """Delete a terminal job record and all owner-validated generated output objects."""
+    from app.core.storage import delete_object
+
+    job = (
+        await db.execute(
+            select(VideoJob)
+            .where(VideoJob.id == job_id, VideoJob.user_id == user.id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if job is None:
+        raise AppError("NOT_FOUND", "Job not found.", status_code=404)
+
+    allowed, reason = can_delete_video_job(job.status)
+    if not allowed:
+        raise AppError("CONFLICT", reason or "Active job cannot be deleted.", status_code=409)
+
+    videos = (
+        (
+            await db.execute(
+                select(GeneratedVideo).where(
+                    GeneratedVideo.video_job_id == job.id, GeneratedVideo.user_id == user.id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    subs = (
+        (
+            await db.execute(
+                select(Subtitle).where(Subtitle.video_job_id == job.id, Subtitle.user_id == user.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for out in (*videos, *subs):
+        validate_storage_key_owner(out.storage_key, str(user.id))
+        delete_object(out.storage_key)
+    await db.delete(job)
+    await db.commit()
+
+
 @router.get("/{job_id}/subtitles")
 async def list_job_subtitles(
     job_id: UUID,
     user: CurrentUserDep,
     db: DbSessionDep,
+    lang_code: str | None = Query(default=None, max_length=16),
+    format_filter: str | None = Query(default=None, alias="format", pattern="^(srt|vtt|ass)$"),
 ) -> dict:
     """Return generated subtitle tracks for a job owned by the authenticated user."""
     job = (
@@ -389,17 +473,16 @@ async def list_job_subtitles(
     if job is None:
         raise AppError("NOT_FOUND", "Job not found.", status_code=404)
 
-    rows = (
-        (
-            await db.execute(
-                select(Subtitle)
-                .where(Subtitle.video_job_id == job.id, Subtitle.user_id == user.id)
-                .order_by(Subtitle.created_at.asc())
-            )
-        )
-        .scalars()
-        .all()
+    stmt = (
+        select(Subtitle)
+        .where(Subtitle.video_job_id == job.id, Subtitle.user_id == user.id)
+        .order_by(Subtitle.created_at.asc())
     )
+    if lang_code:
+        stmt = stmt.where(Subtitle.lang_code == lang_code.strip().lower())
+    if format_filter:
+        stmt = stmt.where(Subtitle.format == format_filter)
+    rows = (await db.execute(stmt)).scalars().all()
     items: list[dict] = []
     for row in rows:
         validate_storage_key_owner(row.storage_key, str(user.id))

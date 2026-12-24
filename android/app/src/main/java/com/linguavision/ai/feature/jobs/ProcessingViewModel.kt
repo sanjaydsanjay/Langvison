@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.linguavision.ai.BuildConfig
 import com.linguavision.ai.core.common.AppResult
+import com.linguavision.ai.data.mapper.mapRawJobStatus
 import com.linguavision.ai.data.repository.LinguaVisionRepository
 import com.linguavision.ai.domain.model.JobStatus
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -43,8 +44,11 @@ class ProcessingViewModel @Inject constructor(
     val uiState: StateFlow<LiveProcessingUiState> = _uiState.asStateFlow()
 
     private var watchJob: Job? = null
+    private var activeJobId: String? = null
 
     fun startWatching(jobId: String, wsBaseUrl: String? = null) {
+        if (activeJobId == jobId && watchJob?.isActive == true) return
+        activeJobId = jobId
         if (BuildConfig.UI_PREVIEW_MODE || jobId.startsWith("preview-") || jobId.startsWith("sample-")) {
             _uiState.update {
                 it.copy(
@@ -60,17 +64,31 @@ class ProcessingViewModel @Inject constructor(
 
         watchJob?.cancel()
         watchJob = viewModelScope.launch {
-            _uiState.update { it.copy(jobId = jobId, previewModeNotice = false, errorMessage = null) }
+            _uiState.update {
+                it.copy(
+                    jobId = jobId,
+                    previewModeNotice = false,
+                    isLiveConnected = false,
+                    usingPollingFallback = false,
+                    errorCode = null,
+                    errorMessage = null
+                )
+            }
             val resolvedWsUrl = wsBaseUrl ?: buildDefaultWsUrl(jobId)
             var attempts = 0
             while (attempts < MAX_WS_RETRIES) {
                 try {
-                    _uiState.update { it.copy(isLiveConnected = true, usingPollingFallback = false) }
                     repository.observeJobProgress(resolvedWsUrl).collect { event ->
                         attempts = 0
                         _uiState.update { state ->
+                            val resolvedStatus = mapRawJobStatus(event.status)
+                                ?: mapRawJobStatus(event.type)
+                                ?: mapRawJobStatus(event.state)
+                                ?: state.status
                             state.copy(
-                                status = mapRawStatus(event.status ?: event.type),
+                                isLiveConnected = true,
+                                usingPollingFallback = false,
+                                status = resolvedStatus,
                                 progressPercent = (event.progressPercent ?: state.progressPercent.toDouble()).toFloat(),
                                 stageMessage = event.errorMessage ?: event.stageMessage ?: state.stageMessage,
                                 errorCode = event.errorCode,
@@ -94,7 +112,7 @@ class ProcessingViewModel @Inject constructor(
     }
 
     fun cancelActiveJob(jobId: String) {
-        if (BuildConfig.UI_PREVIEW_MODE || jobId.startsWith("preview-")) return
+        if (BuildConfig.UI_PREVIEW_MODE || jobId.startsWith("preview-") || jobId.startsWith("sample-")) return
         viewModelScope.launch {
             when (val res = repository.cancelJob(jobId)) {
                 is AppResult.Success -> _uiState.update {
@@ -105,10 +123,39 @@ class ProcessingViewModel @Inject constructor(
         }
     }
 
+    fun retryActiveJob(jobId: String) {
+        if (BuildConfig.UI_PREVIEW_MODE || jobId.startsWith("preview-") || jobId.startsWith("sample-")) return
+        viewModelScope.launch {
+            when (val res = repository.retryJob(jobId)) {
+                is AppResult.Success -> {
+                    activeJobId = null
+                    _uiState.update {
+                        it.copy(
+                            status = res.data.status,
+                            progressPercent = res.data.progressPercent,
+                            stageMessage = res.data.stageMessage,
+                            errorCode = null,
+                            errorMessage = null
+                        )
+                    }
+                    startWatching(jobId)
+                }
+                is AppResult.Error -> _uiState.update { it.copy(errorMessage = res.error.message) }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        watchJob?.cancel()
+        super.onCleared()
+    }
+
     private suspend fun pollUntilTerminal(jobId: String) {
+        var consecutiveErrors = 0
         while (true) {
             when (val res = repository.getJob(jobId)) {
                 is AppResult.Success -> {
+                    consecutiveErrors = 0
                     _uiState.update {
                         it.copy(
                             status = res.data.status,
@@ -119,8 +166,9 @@ class ProcessingViewModel @Inject constructor(
                     if (res.data.status in TERMINAL_STATUSES) return
                 }
                 is AppResult.Error -> {
+                    consecutiveErrors++
                     _uiState.update { it.copy(errorMessage = res.error.message) }
-                    return
+                    if (consecutiveErrors >= MAX_POLL_ERRORS) return
                 }
             }
             delay(3_000L)
@@ -135,23 +183,9 @@ class ProcessingViewModel @Inject constructor(
         return "$base/ws/jobs/$jobId"
     }
 
-    private fun mapRawStatus(raw: String): JobStatus = when (raw) {
-        "queued" -> JobStatus.QUEUED
-        "probing" -> JobStatus.PROBING
-        "extracting_audio", "separating_audio", "diarizing" -> JobStatus.EXTRACTING_AUDIO
-        "transcribing", "aligning", "preprocessing_nlp" -> JobStatus.TRANSCRIBING
-        "translating" -> JobStatus.TRANSLATING
-        "synthesizing_tts", "syncing_audio" -> JobStatus.SYNTHESIZING_TTS
-        "generating_subtitles" -> JobStatus.GENERATING_SUBTITLES
-        "rendering", "uploading_output" -> JobStatus.RENDERING
-        "completed" -> JobStatus.COMPLETED
-        "failed" -> JobStatus.FAILED
-        "cancelled" -> JobStatus.CANCELLED
-        else -> JobStatus.QUEUED
-    }
-
     private companion object {
         const val MAX_WS_RETRIES = 5
+        const val MAX_POLL_ERRORS = 5
         val TERMINAL_STATUSES = setOf(JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED)
     }
 }

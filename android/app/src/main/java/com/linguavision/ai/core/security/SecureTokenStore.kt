@@ -5,6 +5,9 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -22,12 +25,15 @@ class SecureTokenStore @Inject constructor(
     @ApplicationContext context: Context
 ) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val _sessionActive = MutableStateFlow(!getAccessToken().isNullOrBlank())
+    val sessionActive: StateFlow<Boolean> = _sessionActive.asStateFlow()
 
     fun saveTokens(accessToken: String, refreshToken: String?) {
         prefs.edit()
             .putString(KEY_ACCESS, encrypt(accessToken))
             .putString(KEY_REFRESH, refreshToken?.let(::encrypt))
             .apply()
+        _sessionActive.value = accessToken.isNotBlank()
     }
 
     fun getAccessToken(): String? = prefs.getString(KEY_ACCESS, null)?.let(::decryptOrNull)
@@ -36,6 +42,7 @@ class SecureTokenStore @Inject constructor(
 
     fun clear() {
         prefs.edit().clear().apply()
+        _sessionActive.value = false
     }
 
     private fun getOrCreateKey(): SecretKey {

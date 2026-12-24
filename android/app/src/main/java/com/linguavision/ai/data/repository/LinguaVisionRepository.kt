@@ -133,8 +133,17 @@ class LinguaVisionRepository @Inject constructor(
     suspend fun retryJob(jobId: String): AppResult<JobSummaryItem> =
         apiCall { api.retryJob(jobId).toDomain() }
 
-    suspend fun listJobSubtitles(jobId: String): AppResult<List<SubtitleTrackDto>> =
-        apiCall { api.listJobSubtitles(jobId).items }
+    suspend fun deleteJob(jobId: String): AppResult<Unit> = apiCall {
+        val resp = api.deleteJob(jobId)
+        if (!resp.isSuccessful) throw HttpException(resp)
+    }
+
+    suspend fun listJobSubtitles(
+        jobId: String,
+        langCode: String? = null,
+        format: String? = null
+    ): AppResult<List<SubtitleTrackDto>> =
+        apiCall { api.listJobSubtitles(jobId, langCode, format).items }
 
     suspend fun listOutputVideos(): AppResult<List<GeneratedVideoOutputDto>> =
         apiCall { api.listOutputVideos().items }

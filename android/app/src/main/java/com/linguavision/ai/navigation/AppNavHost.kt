@@ -58,6 +58,14 @@ fun AppNavHost() {
     val mainState by mainVm.uiState.collectAsStateWithLifecycle()
     val cachedDownloads by mainVm.cachedDownloads.collectAsStateWithLifecycle()
 
+    LaunchedEffect(authState.isAuthenticated, mainState.isLiveSession) {
+        if (!authState.isAuthenticated && mainState.isLiveSession) {
+            navController.navigate(Route.AuthGraph) {
+                popUpTo(0) { inclusive = true }
+            }
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
             navController = navController,
@@ -175,6 +183,7 @@ fun AppNavHost() {
                 composable<Route.Downloads> {
                     DownloadsScreen(
                         downloads = cachedDownloads,
+                        isLiveSession = mainState.isLiveSession,
                         statusNotice = mainState.statusNotice,
                         onOpenPreview = { id -> navController.navigate(Route.VideoPreview(id)) },
                         onStartNewWorkflow = { navController.navigate(Route.WorkflowGraph) }
@@ -188,6 +197,7 @@ fun AppNavHost() {
                         onOpenSubscription = { navController.navigate(Route.PremiumSubscription()) },
                         onOpenComingSoon = { module -> navController.navigate(Route.ComingSoon(module.name)) },
                         onLogout = {
+                            mainVm.resetOnLogout()
                             authVm.logout()
                             navController.navigate(Route.AuthGraph) {
                                 popUpTo(0) { inclusive = true }
@@ -332,6 +342,7 @@ fun AppNavHost() {
                     plannedStages = stored?.second.orEmpty(),
                     liveState = liveState,
                     onCancel = { processingVm.cancelActiveJob(args.jobId) },
+                    onRetry = { processingVm.retryActiveJob(args.jobId) },
                     onOpenPreviewScreen = { navController.navigate(Route.VideoPreview(args.jobId)) },
                     onBackHome = {
                         navController.navigate(Route.Home) {

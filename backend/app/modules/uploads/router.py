@@ -17,6 +17,7 @@ from app.core.storage import (
     head_object,
     read_leading_bytes,
     sanitize_filename,
+    validate_storage_key_owner,
 )
 from app.db.models import Project, UploadedVideo
 from app.db.session import DbSessionDep
@@ -54,9 +55,10 @@ async def init_upload(
 ) -> dict:
     _, plan = await get_active_plan_for_user(db, user)
     safe_name = sanitize_filename(body.original_filename)
+    normalized_mime = body.mime_type.strip().lower()
     ext = validate_declared_upload(
         safe_name,
-        body.mime_type,
+        normalized_mime,
         body.file_size_bytes,
         plan.max_upload_size_mb,
     )
@@ -73,7 +75,7 @@ async def init_upload(
     upload_id = uuid4()
     settings = get_settings()
     storage_key = f"uploads/{user.id}/{upload_id}/source{ext}"
-    put_url, expires_at = create_presigned_put(storage_key, body.mime_type)
+    put_url, expires_at = create_presigned_put(storage_key, normalized_mime)
 
     row = UploadedVideo(
         id=upload_id,
@@ -81,7 +83,7 @@ async def init_upload(
         project_id=body.project_id,
         source_type="local_upload",
         original_filename=safe_name,
-        mime_type=body.mime_type,
+        mime_type=normalized_mime,
         storage_bucket=settings.s3_bucket,
         storage_key=storage_key,
         file_size_bytes=body.file_size_bytes,
@@ -95,7 +97,7 @@ async def init_upload(
         "upload_id": str(upload_id),
         "storage_key": storage_key,
         "put_url": put_url,
-        "required_headers": {"Content-Type": body.mime_type},
+        "required_headers": {"Content-Type": normalized_mime},
         "expires_at": expires_at.isoformat(),
     }
 
@@ -115,6 +117,19 @@ async def complete_upload(
     ).scalar_one_or_none()
     if row is None:
         raise AppError("NOT_FOUND", "Upload record not found.", status_code=404)
+    validate_storage_key_owner(row.storage_key, str(user.id))
+    if row.upload_status != "pending_upload":
+        if row.upload_status in ("probing", "ready"):
+            return {
+                "upload_id": str(row.id),
+                "status": row.upload_status,
+                "detected_mime": row.mime_type,
+            }
+        raise AppError(
+            "CONFLICT",
+            f"Upload in status '{row.upload_status}' cannot be completed.",
+            status_code=409,
+        )
 
     head_object(row.storage_key)
     leading = read_leading_bytes(row.storage_key, 64)
@@ -273,6 +288,13 @@ async def delete_upload(
     ).scalar_one_or_none()
     if row is None:
         raise AppError("NOT_FOUND", "Upload record not found.", status_code=404)
+    if row.upload_status == "probing":
+        raise AppError(
+            "CONFLICT",
+            "Cannot delete an upload while metadata probing is in progress.",
+            status_code=409,
+        )
+    validate_storage_key_owner(row.storage_key, str(user.id))
     delete_object(row.storage_key)
     await db.delete(row)
     await db.commit()

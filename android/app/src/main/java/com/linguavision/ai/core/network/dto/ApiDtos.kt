@@ -139,6 +139,7 @@ data class CreateJobRequestDto(
 @Serializable
 data class VideoJobDto(
     @SerialName("job_id") val jobId: String,
+    val state: String? = null,
     val status: String,
     @SerialName("queue_name") val queueName: String = "media_cpu",
     @SerialName("progress_percent") val progressPercent: Double = 0.0,
@@ -147,13 +148,15 @@ data class VideoJobDto(
     @SerialName("error_code") val errorCode: String? = null,
     @SerialName("error_message") val errorMessage: String? = null,
     @SerialName("ws_path") val wsPath: String? = null,
-    @SerialName("planned_stages") val plannedStages: List<String> = emptyList()
+    @SerialName("planned_stages") val plannedStages: List<String> = emptyList(),
+    @SerialName("retry_count") val retryCount: Int? = null
 )
 
 @Serializable
 data class WsJobEventDto(
     val type: String,
     @SerialName("job_id") val jobId: String? = null,
+    val state: String? = null,
     val status: String? = null,
     @SerialName("progress_percent") val progressPercent: Double? = null,
     @SerialName("stage_message") val stageMessage: String? = null,

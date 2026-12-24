@@ -6,7 +6,7 @@
 - **Project Name:** LinguaVision AI
 - **Type:** 100% Native **Android Kotlin** mobile app (`com.linguavision.ai`) + separate Python **FastAPI / Celery / AI** backend
 - **Core Objective:** Multilingual video translation/dubbing (e.g., Hindi → Kannada), independent subtitle generation/translation, video quality conversion (`360p–2160p`), device optimization, audio extraction, and authorized social media video downloading — with backend-configurable Free/Premium plans.
-- **Current Phase:** Phase 5 code complete (backend API gaps `T4.GAP1`–`T4.GAP5` closed, security & WS canonical states hardened, Android client synced; Docker/WSL live media runtime blocked; AI model integration NOT started)
+- **Current Phase:** Phase 5B complete (full backend/Android contract & security audit, `T4.GAP6` `DELETE /jobs/{id}` closed, Android reactive auth expiry + screen bugfixes, offline unit tests added; WSL updating to `3.0.5` / Docker blocked; Phase 6 AI NOT started)
 
 ## Key Technical & License Decisions
 - **Android Client:** Kotlin 2.x, Gradle Kotlin DSL, Jetpack Compose, Material 3 (Dark Navy + Purple/Cyan gradient), Navigation Compose (type-safe `@Serializable` routes for all 21 screens), ViewModel + `StateFlow`, Coroutines, Hilt, Retrofit/OkHttp + Kotlinx Serialization, Room, DataStore, Keystore-encrypted token store, WorkManager, Media3 ExoPlayer & Transformer, Coil.
@@ -196,7 +196,27 @@ Completed the next vertical slice across both Android Kotlin and Python backend:
   - `backend/tests/unit/test_security_guards.py` (expanded to 5 tests: SSRF private IPs + bad schemes/localhost/creds, path traversal & storage key ownership, upload ext/size/magic bytes, commercial license guard; skipped locally without `fastapi`/`httpx`, run live in CI).
   - Local verification: `ruff check` → **All checks passed!**; `python -m compileall -q` → **`COMPILEALL_OK`**; `unittest` → **39 discovered: 34 passed locally, 5 skipped (CI deps), 0 failed**.
 
+### 2026-12-24 — Phase 5B: Backend/Android Audit, Security Hardening & Offline Tests
+- **Backend Fixes & `T4.GAP6` Closed:**
+  - `backend/app/core/ssrf.py`: unwrapped IPv4-mapped IPv6 (`::ffff:127.0.0.1`, etc.) and enforced `not ip.is_global` (blocks CGNAT `100.64.0.0/10`, benchmarking `198.18.0.0/15`, TEST-NETs).
+  - `backend/app/core/storage.py`: guarded `create_presigned_put()` to require `uploads/` prefix with zero `..` or `\`.
+  - `backend/app/modules/uploads/router.py`: normalized `mime_type` to lowercase on `/init`, added `validate_storage_key_owner()` + `pending_upload` idempotency on `/complete`, blocked deleting `probing` uploads (`409`) with owner check.
+  - `backend/app/modules/video_jobs/validation.py` (new) + `video_jobs/router.py`: enforced `project_id` ownership and `video.upload_status == "ready"` on `create_job`, validated required target languages & subtitle format allowlist (`srt`/`vtt`/`ass`), added `_assert_ai_providers_configured()` on `retry_job`, emitted canonical `state` in `_serialize_job`, added optional `?lang_code=` & `?format=` filters on `GET /jobs/{id}/subtitles`, and implemented **`DELETE /api/v1/jobs/{job_id}`** (`T4.GAP6`, terminal-only `409` guard + owner-validated cleanup of `GeneratedVideo` & `Subtitle` objects).
+  - `backend/app/modules/audio/router.py`: added rate limit, `upload_status == "ready"`, `has_audio is False` (`422`), `target_lang_code` check for translated exports, and blocked deleting `queued`/`processing` exports (`409`).
+  - `backend/app/modules/downloads/router.py`: added `sanitize_filename()` on `inspect`, `validate_storage_key_owner()` on `get_download` & `delete_download`, and blocked deleting `queued`/`downloading` jobs (`409`).
+  - `backend/app/modules/users/router.py`: rejected whitespace-only `full_name` on `PATCH /profile`.
+- **Android Integration Audit & Fixes:**
+  - `ApiDtos.kt`, `ApiService.kt`, `LinguaVisionRepository.kt`: added `WsJobEventDto.state`, `VideoJobDto.state` & `retryCount`, `deleteJob()`, and optional `langCode`/`format` params on `listJobSubtitles()`.
+  - `SecureTokenStore.kt`, `TokenAuthenticator.kt`, `AuthSessionManager.kt`, `AuthViewModel.kt`, `SupabaseAuthClient.kt`: added reactive `sessionActive: StateFlow<Boolean>` for automatic session-expiry redirect, stopped wiping tokens on unauthenticated 401s, preserved existing `refreshToken` if omitted, added GoTrue v2 `message`/`error_code` + HTTP `429` mapping.
+  - `JobWebSocketClient.kt`, `DtoMappers.kt`, `ProcessingViewModel.kt`: shared `mapRawJobStatus()`, prevented `"progress"` event status regression to `QUEUED`, stopped marking `isLiveConnected = true` before first frame, guarded duplicate `startWatching()`, added `retryActiveJob()`, polling transient-error backoff (5 retries), `onCleared()` cleanup, and terminal close checks across `type`/`status`/`state`.
+  - `MainAppViewModel.kt`, `AppNavHost.kt`: added duplicate-refresh guard, `resetOnLogout()` memory wipe, reactive session-expiry redirect (safe for explicit UI Preview Mode), and wired `onRetry` on `ProcessingStatusScreen`.
+  - `HistoryAndDownloadsScreens.kt`, `JobScreens.kt`, `HomeDashboardScreen.kt`: fixed `ProjectHistoryScreen` filter bug (Completed/Processing/Failed previously returned empty), fixed `DownloadsScreen` live empty state, gated Preview banner + added Cancel/Retry controls on `ProcessingStatusScreen`, and replaced hardcoded `"Free Plan"` labels on `HomeDashboardScreen`.
+- **Offline Tests Added & Executed:**
+  - `backend/tests/unit/test_phase5b_contracts.py` (5 pure stdlib tests) + expanded `backend/tests/unit/test_security_guards.py` (IPv4-mapped IPv6/CGNAT SSRF, `create_presigned_put` key guards, case-insensitive MIME).
+  - `android/app/src/test/java/com/linguavision/ai/Phase5bDtosAndMapperTest.kt` (5 Kotlin JUnit tests; compiles/runs on GitHub Actions CI — JDK/SDK still missing locally).
+  - Local checks: `ruff check` → **All checks passed!**; `compileall` → **`0`**; `unittest` → **44 discovered: 39 passed locally, 5 skipped (CI deps), 0 failed**.
+
 ## Next Step
-- Commit & push Phase 5 changes (`backend/`, `android/`, `README.md`, `docs/DEVELOPMENT_TASKS.md`, `MEMORY.md`) to `origin/main` and verify **ALL 3 GitHub Actions CI jobs** pass (executes the 5 `test_security_guards.py` tests live + compiles updated Android DTOs/ApiService/Repository).
-- Once Windows WSL/Docker is repaired, run live Docker/Redis/Celery/FFmpeg/WebSocket/ExoPlayer runtime verification against a small authorized test video (do NOT rerun Alembic `0001–0003` against hosted Supabase).
-- Stop after Phase 5 report and wait for explicit user approval before starting AI model integration (Whisper, IndicTrans2, TTS, Demucs, pyannote).
+- Commit & push Phase 5B to `origin/main` and verify GitHub Actions CI runs `test_security_guards.py` (expanded) and `Phase5bDtosAndMapperTest.kt` green.
+- Once WSL `3.0.5` & Docker Desktop are ready, run live media runtime verification (`redis`, `api`, `worker-media`, `worker-downloads`, `beat`, FFprobe/480p FFmpeg, WS, signed URL download, ExoPlayer) and wire Screen 17/18 live flows (`T2.13`/`T2.14`).
+- Stop after Phase 5B report; wait for explicit approval before Phase 6 AI model integration.

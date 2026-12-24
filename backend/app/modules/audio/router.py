@@ -1,11 +1,13 @@
+from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.core.exceptions import AppError, ProviderNotConfiguredError
+from app.core.rate_limit import rate_limit
 from app.core.security import CurrentUserDep
 from app.core.storage import (
     create_presigned_get,
@@ -32,6 +34,7 @@ async def create_audio_export(
     body: AudioExportCreate,
     user: CurrentUserDep,
     db: DbSessionDep,
+    _rl: Annotated[None, Depends(rate_limit("audio_exports", get_settings().rate_limit_job_rpm))],
 ) -> dict:
     _, plan = await get_active_plan_for_user(db, user)
     if body.format not in plan.allowed_audio_formats:
@@ -60,6 +63,26 @@ async def create_audio_export(
     ).scalar_one_or_none()
     if video is None:
         raise AppError("NOT_FOUND", "Source video not found.", status_code=404)
+    if video.upload_status != "ready":
+        raise AppError(
+            "CONFLICT",
+            f"Source video must be ready before audio extraction (got '{video.upload_status}').",
+            status_code=409,
+        )
+    if video.has_audio is False:
+        raise AppError(
+            "VALIDATION_ERROR",
+            "Source video does not contain an audio track.",
+            status_code=422,
+        )
+    if body.track_type == "translated" and not (
+        body.target_lang_code and body.target_lang_code.strip()
+    ):
+        raise AppError(
+            "VALIDATION_ERROR",
+            "target_lang_code is required for translated audio exports.",
+            status_code=422,
+        )
 
     export_id = uuid4()
     storage_key = f"audio_exports/{user.id}/{export_id}/audio.{body.format}"
@@ -167,9 +190,11 @@ async def delete_audio_export(
     ).scalar_one_or_none()
     if row is None:
         raise AppError("NOT_FOUND", "Audio export not found.", status_code=404)
-    if row.status == "processing":
+    if row.status in ("queued", "processing"):
         raise AppError(
-            "CONFLICT", "Cannot delete an audio export while it is processing.", status_code=409
+            "CONFLICT",
+            f"Cannot delete an audio export while it is '{row.status}'.",
+            status_code=409,
         )
     validate_storage_key_owner(row.storage_key, str(user.id))
     delete_object(row.storage_key)

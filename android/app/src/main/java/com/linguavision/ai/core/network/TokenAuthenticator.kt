@@ -22,12 +22,18 @@ class TokenAuthenticator @Inject constructor(
     private val lock = Any()
 
     override fun authenticate(route: Route?, response: Response): Request? {
+        val requestToken = response.request.header("Authorization")
+            ?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }
+            ?.substring(7)
+            ?.trim()
+        // Never wipe session tokens for unauthenticated requests.
+        if (requestToken.isNullOrBlank()) return null
+
         if (responseCount(response) >= 2) {
             tokenStore.clear()
             return null
         }
         synchronized(lock) {
-            val requestToken = response.request.header("Authorization")?.removePrefix("Bearer ")?.trim()
             val currentToken = tokenStore.getAccessToken()
             // Another concurrent call already refreshed the token; retry once with it.
             if (!currentToken.isNullOrBlank() && currentToken != requestToken) {
@@ -39,7 +45,10 @@ class TokenAuthenticator @Inject constructor(
             val refreshToken = tokenStore.getRefreshToken()
             val refreshed = refreshToken?.let { supabaseAuthClient.refreshTokenBlocking(it) }
             if (refreshed != null) {
-                tokenStore.saveTokens(refreshed.accessToken, refreshed.refreshToken)
+                tokenStore.saveTokens(
+                    refreshed.accessToken,
+                    refreshed.refreshToken ?: refreshToken
+                )
                 return response.request.newBuilder()
                     .header("Authorization", "Bearer ${refreshed.accessToken}")
                     .build()

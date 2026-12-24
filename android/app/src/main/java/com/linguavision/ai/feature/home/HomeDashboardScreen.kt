@@ -95,7 +95,10 @@ fun HomeDashboardScreen(
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text("LinguaVision AI", style = MaterialTheme.typography.titleLarge)
-                        Text("Free Plan · Configurable Quotas", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            "${mainState.profile.planTier.displayName} Plan · Configurable Quotas",
+                            style = MaterialTheme.typography.labelMedium
+                        )
                     }
                 }
                 StatusPill(
@@ -191,7 +194,7 @@ fun HomeDashboardScreen(
                     QuotaRing(
                         fraction = usage.jobsFraction,
                         centerText = "${usage.jobsUsed}/${usage.jobsLimit}",
-                        caption = "Jobs (Sample)"
+                        caption = if (mainState.isLiveSession) "Jobs Used" else "Jobs (Sample)"
                     )
                     QuotaRing(
                         fraction = usage.minutesFraction,
@@ -202,7 +205,7 @@ fun HomeDashboardScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.WorkspacePremium, null, tint = AccentPurpleSoft, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Free Plan", style = MaterialTheme.typography.titleMedium)
+                            Text("${mainState.profile.planTier.displayName} Plan", style = MaterialTheme.typography.titleMedium)
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
@@ -216,7 +219,7 @@ fun HomeDashboardScreen(
 
         item {
             SectionHeader(
-                title = "Sample Projects",
+                title = if (mainState.isLiveSession) "Recent Projects" else "Sample Projects",
                 actionLabel = "View All",
                 onAction = onOpenHistory
             )

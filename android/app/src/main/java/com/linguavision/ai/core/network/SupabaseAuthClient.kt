@@ -26,6 +26,8 @@ data class SupabaseAuthResponseDto(
     @SerialName("expires_in") val expiresIn: Long? = null,
     @SerialName("token_type") val tokenType: String? = null,
     val msg: String? = null,
+    val message: String? = null,
+    @SerialName("error_code") val errorCode: String? = null,
     @SerialName("error_description") val errorDescription: String? = null
 )
 
@@ -146,10 +148,14 @@ class SupabaseAuthClient @Inject constructor(
             if (resp.isSuccessful && dto != null) {
                 AppResult.Success(dto)
             } else {
-                val msg = dto?.errorDescription ?: dto?.msg ?: "Authentication failed (HTTP ${resp.code})."
+                val msg = dto?.errorDescription ?: dto?.msg ?: dto?.message
+                    ?: "Authentication failed (HTTP ${resp.code})."
                 AppResult.Error(
-                    if (resp.code == 401 || resp.code == 400) AppError.Unauthorized(msg)
-                    else AppError.Server("SUPABASE_${resp.code}", msg)
+                    when (resp.code) {
+                        401, 400 -> AppError.Unauthorized(msg)
+                        429 -> AppError.Server("RATE_LIMITED", msg)
+                        else -> AppError.Server("SUPABASE_${resp.code}", msg)
+                    }
                 )
             }
         }

@@ -50,8 +50,12 @@ class JobWebSocketClient @Inject constructor(
                         json.decodeFromString(WsJobEventDto.serializer(), text)
                     }.onSuccess { event ->
                         trySend(event)
-                        if (event.type in setOf("completed", "failed", "cancelled")) {
+                        val terminal = setOf("completed", "failed", "cancelled")
+                        if (event.type in terminal || event.status in terminal || event.state in terminal) {
                             webSocket.close(1000, "done")
+                            close()
+                        } else if (event.type == "error") {
+                            webSocket.close(1008, "server_error")
                             close()
                         }
                     }

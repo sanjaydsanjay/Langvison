@@ -76,7 +76,13 @@ async def update_profile(
     profile = (await db.execute(select(Profile).where(Profile.id == user.id))).scalar_one_or_none()
     if profile is None:
         raise AppError("NOT_FOUND", "Profile not found.", status_code=404)
-    for field_name, val in body.model_dump(exclude_none=True).items():
+    updates = body.model_dump(exclude_none=True)
+    if "full_name" in updates:
+        cleaned = updates["full_name"].strip()
+        if not cleaned:
+            raise AppError("VALIDATION_ERROR", "Full name cannot be blank.")
+        updates["full_name"] = cleaned
+    for field_name, val in updates.items():
         setattr(profile, field_name, val)
     await db.commit()
     await db.refresh(profile)

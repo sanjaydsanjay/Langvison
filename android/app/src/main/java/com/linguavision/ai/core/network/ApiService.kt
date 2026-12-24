@@ -132,8 +132,15 @@ interface ApiService {
     @POST("jobs/{jobId}/retry")
     suspend fun retryJob(@Path("jobId") jobId: String): VideoJobDto
 
+    @DELETE("jobs/{jobId}")
+    suspend fun deleteJob(@Path("jobId") jobId: String): Response<Unit>
+
     @GET("jobs/{jobId}/subtitles")
-    suspend fun listJobSubtitles(@Path("jobId") jobId: String): ItemsWrapperDto<SubtitleTrackDto>
+    suspend fun listJobSubtitles(
+        @Path("jobId") jobId: String,
+        @Query("lang_code") langCode: String? = null,
+        @Query("format") format: String? = null
+    ): ItemsWrapperDto<SubtitleTrackDto>
 
     // Generated Outputs & Short-Lived Signed URLs
     @GET("outputs/videos")

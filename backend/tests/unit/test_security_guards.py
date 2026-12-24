@@ -7,7 +7,11 @@ try:
 
     from app.core.exceptions import AppError
     from app.core.ssrf import is_ip_blocked_value, validate_safe_external_url
-    from app.core.storage import sanitize_filename, validate_storage_key_owner
+    from app.core.storage import (
+        create_presigned_put,
+        sanitize_filename,
+        validate_storage_key_owner,
+    )
     from app.modules.ai_providers.interfaces import enforce_commercial_license_guard
     from app.modules.uploads.magic_bytes import (
         detect_container_from_magic,
@@ -23,7 +27,20 @@ except ImportError:
 @unittest.skipUnless(DEPS_AVAILABLE, "Requires fastapi/httpx/pydantic-settings from CI env")
 class TestSecurityAndLicenseGuards(unittest.TestCase):
     def test_ssrf_blocks_private_loopback_metadata_and_allows_public(self) -> None:
-        for blocked in ("127.0.0.1", "10.0.0.1", "172.16.5.1", "192.168.1.10", "169.254.169.254"):
+        for blocked in (
+            "127.0.0.1",
+            "10.0.0.1",
+            "172.16.5.1",
+            "192.168.1.10",
+            "169.254.169.254",
+            "100.64.0.1",
+            "198.18.0.1",
+            "192.0.2.1",
+            "::1",
+            "::ffff:127.0.0.1",
+            "::ffff:169.254.169.254",
+            "fc00::1",
+        ):
             self.assertTrue(is_ip_blocked_value(blocked), f"Should block {blocked}")
         self.assertFalse(is_ip_blocked_value("93.184.216.34"))
 
@@ -48,10 +65,13 @@ class TestSecurityAndLicenseGuards(unittest.TestCase):
             validate_storage_key_owner("outputs/user-123/../other/video.mp4", "user-123")
         with self.assertRaises(AppError):
             validate_storage_key_owner("intermediate/user-123/chunk.wav", "user-123")
+        for bad_put_key in ("outputs/user-123/x.mp4", "uploads/../other/x.mp4", "uploads\\x.mp4"):
+            with self.assertRaises(AppError):
+                create_presigned_put(bad_put_key, "video/mp4")
 
     def test_upload_extension_size_and_magic_bytes(self) -> None:
         self.assertEqual(
-            validate_declared_upload("lecture.mp4", "video/mp4", 1024, max_mb=100),
+            validate_declared_upload("lecture.mp4", "VIDEO/MP4", 1024, max_mb=100),
             ".mp4",
         )
         with self.assertRaises(AppError):

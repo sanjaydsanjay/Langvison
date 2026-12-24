@@ -39,6 +39,23 @@ class AuthViewModel @Inject constructor(
     )
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
 
+    init {
+        viewModelScope.launch {
+            sessionManager.sessionActive.collect { active ->
+                _uiState.update { state ->
+                    if (!active && state.isAuthenticated) {
+                        state.copy(
+                            isAuthenticated = false,
+                            infoMessage = "Your session expired. Please sign in again."
+                        )
+                    } else {
+                        state.copy(isAuthenticated = active)
+                    }
+                }
+            }
+        }
+    }
+
     fun signIn(email: String, password: String) {
         if (!email.contains("@") || password.length < 6) {
             _uiState.update { it.copy(errorMessage = "Enter a valid email and 6+ character password.") }

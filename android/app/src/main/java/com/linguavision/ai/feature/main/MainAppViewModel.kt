@@ -59,7 +59,15 @@ class MainAppViewModel @Inject constructor(
             initialValue = emptyList()
         )
 
+    fun resetOnLogout() {
+        _uiState.value = MainAppUiState(
+            isLiveSession = false,
+            statusNotice = "Signed out. Sign in with Supabase Auth to reconnect live data."
+        )
+    }
+
     fun refreshIfAuthenticated() {
+        if (_uiState.value.isLoading) return
         val hasSession = sessionManager.hasActiveSession()
         if (!hasSession || BuildConfig.UI_PREVIEW_MODE) {
             _uiState.update {
