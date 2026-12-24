@@ -304,3 +304,66 @@ data class PromoteDownloadResponseDto(
     @SerialName("upload_id") val uploadId: String,
     val status: String
 )
+
+@Serializable
+data class UploadFromUrlRequestDto(
+    @SerialName("project_id") val projectId: String? = null,
+    @SerialName("source_url") val sourceUrl: String,
+    @SerialName("original_filename") val originalFilename: String? = null
+)
+
+@Serializable
+data class UploadFromUrlResponseDto(
+    @SerialName("upload_id") val uploadId: String,
+    val status: String,
+    @SerialName("mime_type") val mimeType: String,
+    @SerialName("source_url") val sourceUrl: String,
+    @SerialName("file_size_bytes") val fileSizeBytes: Long
+)
+
+@Serializable
+data class SubtitleTrackDto(
+    val id: String,
+    @SerialName("video_job_id") val videoJobId: String,
+    @SerialName("lang_code") val langCode: String,
+    val format: String,
+    @SerialName("is_original_lang") val isOriginalLang: Boolean,
+    @SerialName("embed_mode") val embedMode: String,
+    @SerialName("file_size_bytes") val fileSizeBytes: Long,
+    @SerialName("cue_count") val cueCount: Int,
+    @SerialName("download_url") val downloadUrl: String,
+    @SerialName("expires_at") val expiresAt: String,
+    @SerialName("created_at") val createdAt: String? = null
+)
+
+@Serializable
+data class GeneratedVideoOutputDto(
+    val id: String,
+    @SerialName("video_job_id") val videoJobId: String,
+    @SerialName("container_format") val containerFormat: String,
+    @SerialName("mime_type") val mimeType: String,
+    @SerialName("file_size_bytes") val fileSizeBytes: Long,
+    @SerialName("duration_sec") val durationSec: Double,
+    val width: Int,
+    val height: Int,
+    val fps: Double? = null,
+    @SerialName("video_codec") val videoCodec: String,
+    @SerialName("audio_codec") val audioCodec: String? = null,
+    @SerialName("has_soft_subtitles") val hasSoftSubtitles: Boolean = false,
+    @SerialName("has_hard_subtitles") val hasHardSubtitles: Boolean = false,
+    @SerialName("video_was_copied") val videoWasCopied: Boolean = false,
+    @SerialName("audio_was_copied") val audioWasCopied: Boolean = false,
+    @SerialName("voice_lang_code") val voiceLangCode: String? = null,
+    @SerialName("preview_url") val previewUrl: String,
+    @SerialName("download_url") val downloadUrl: String,
+    @SerialName("expires_at") val expiresAt: String,
+    @SerialName("created_at") val createdAt: String? = null
+)
+
+@Serializable
+data class SignedUrlResponseDto(
+    @SerialName("resource_id") val resourceId: String,
+    val url: String,
+    val disposition: String,
+    @SerialName("expires_at") val expiresAt: String
+)

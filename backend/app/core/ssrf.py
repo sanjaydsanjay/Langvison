@@ -107,3 +107,43 @@ async def safe_head_with_redirects(
         message="Too many redirects while validating URL.",
         status_code=422,
     )
+
+
+def safe_stream_get_to_file(
+    url: str,
+    dest_path: str,
+    max_bytes: int,
+    timeout_sec: float = 60.0,
+    on_bytes_progress=None,
+) -> tuple[str, int, str]:
+    """Stream GET to disk while re-validating every redirect hop for SSRF & enforcing size cap."""
+    current = url
+    with httpx.Client(follow_redirects=False, timeout=timeout_sec) as client:
+        for _ in range(MAX_REDIRECTS + 1):
+            validate_safe_external_url(current)
+            with client.stream("GET", current) as resp:
+                if resp.is_redirect and "location" in resp.headers:
+                    current = urljoin(current, resp.headers["location"])
+                    continue
+                resp.raise_for_status()
+                total = int(resp.headers.get("content-length") or 0)
+                content_type = resp.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+                written = 0
+                with open(dest_path, "wb") as fp:
+                    for chunk in resp.iter_bytes(chunk_size=65536):
+                        written += len(chunk)
+                        if written > max_bytes:
+                            raise AppError(
+                                "FILE_TOO_LARGE",
+                                "Remote file exceeded the maximum allowed size limit.",
+                                status_code=413,
+                            )
+                        fp.write(chunk)
+                        if on_bytes_progress and total > 0:
+                            on_bytes_progress(written, total)
+                return current, written, content_type
+    raise AppError(
+        code="URL_REJECTED",
+        message="Too many redirects while downloading URL.",
+        status_code=422,
+    )

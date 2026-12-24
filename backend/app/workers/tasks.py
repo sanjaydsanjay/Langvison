@@ -412,9 +412,7 @@ def audio_extract_task(self, export_id: str, user_id: str) -> dict:
 
 @celery_app.task(name="app.workers.tasks.download_authorized_media_task", bind=True)
 def download_authorized_media_task(self, download_id: str, user_id: str) -> dict:
-    import httpx
-
-    from app.core.ssrf import validate_safe_external_url
+    from app.core.ssrf import safe_stream_get_to_file
     from app.db.models import DownloadJob
 
     settings = get_settings()
@@ -440,27 +438,21 @@ def download_authorized_media_task(self, download_id: str, user_id: str) -> dict
         with tempfile.TemporaryDirectory(prefix="lv_dl_") as tmpdir:
             local_out = os.path.join(tmpdir, f"media.{ext}")
             try:
-                validate_safe_external_url(job.source_url)
-                written = 0
-                with httpx.stream(
-                    "GET", job.source_url, follow_redirects=False, timeout=60.0
-                ) as resp:
-                    resp.raise_for_status()
-                    total = int(resp.headers.get("content-length") or 0)
-                    with open(local_out, "wb") as fp:
-                        for chunk in resp.iter_bytes(chunk_size=65536):
-                            written += len(chunk)
-                            if written > max_bytes:
-                                raise RuntimeError(
-                                    f"Download exceeded {settings.max_direct_download_mb} MB limit."
-                                )
-                            fp.write(chunk)
-                            if total > 0:
-                                pct = round(min(100.0, (written / total) * 100.0), 2)
-                                publisher.publish(
-                                    "progress",
-                                    {"download_job_id": download_id, "progress_percent": pct},
-                                )
+
+                def _on_bytes(done: int, total: int) -> None:
+                    pct = round(min(100.0, (done / total) * 100.0), 2)
+                    publisher.publish(
+                        "progress",
+                        {"download_job_id": download_id, "progress_percent": pct},
+                    )
+
+                _, written, _ = safe_stream_get_to_file(
+                    job.source_url,
+                    local_out,
+                    max_bytes=max_bytes,
+                    timeout_sec=60.0,
+                    on_bytes_progress=_on_bytes,
+                )
 
                 out_key = f"downloads/{user_id}/{download_id}/media.{ext}"
                 upload_file_from_path(local_out, out_key, job.mime_type or "video/mp4")
@@ -489,6 +481,63 @@ def download_authorized_media_task(self, download_id: str, user_id: str) -> dict
                     },
                     force=True,
                 )
+                raise
+
+
+@celery_app.task(name="app.workers.tasks.ingest_authorized_url_upload_task", bind=True)
+def ingest_authorized_url_upload_task(
+    self, upload_id: str, user_id: str, max_upload_mb: int
+) -> dict:
+    from app.core.ssrf import safe_stream_get_to_file
+    from app.modules.uploads.magic_bytes import validate_magic_bytes
+
+    max_bytes = max_upload_mb * 1024 * 1024
+    with SyncSessionLocal() as db:
+        row = db.execute(
+            select(UploadedVideo).where(
+                UploadedVideo.id == UUID(upload_id), UploadedVideo.user_id == UUID(user_id)
+            )
+        ).scalar_one_or_none()
+        if row is None or not row.source_url:
+            return {"status": "missing"}
+        row.upload_status = "probing"
+        db.commit()
+
+        with tempfile.TemporaryDirectory(prefix="lv_url_in_") as tmpdir:
+            local_in = os.path.join(tmpdir, "source")
+            try:
+                final_url, written, _ = safe_stream_get_to_file(
+                    row.source_url,
+                    local_in,
+                    max_bytes=max_bytes,
+                    timeout_sec=60.0,
+                )
+                with open(local_in, "rb") as fp:
+                    header = fp.read(64)
+                detected_mime = validate_magic_bytes(header, row.mime_type)
+                info = probe_media_file(local_in)
+                upload_file_from_path(local_in, row.storage_key, detected_mime)
+
+                row.source_url = final_url
+                row.mime_type = detected_mime
+                row.file_size_bytes = written
+                row.duration_sec = Decimal(str(info.duration_sec))
+                row.width = info.width
+                row.height = info.height
+                row.fps = Decimal(str(info.fps)) if info.fps is not None else None
+                row.video_codec = info.video_codec
+                row.audio_codec = info.audio_codec
+                row.has_audio = info.has_audio
+                row.rotation_deg = info.rotation_deg
+                row.bitrate_bps = info.bitrate_bps
+                row.metadata_json = info.raw_json
+                row.upload_status = "ready"
+                db.commit()
+                return {"status": "ready", "bytes": written}
+            except Exception as exc:
+                row.upload_status = "failed"
+                row.error_message = str(exc)[:500]
+                db.commit()
                 raise
 
 

@@ -12,6 +12,7 @@ import com.linguavision.ai.core.network.dto.AudioExportResponseDto
 import com.linguavision.ai.core.network.dto.CreateJobRequestDto
 import com.linguavision.ai.core.network.dto.DownloadJobDto
 import com.linguavision.ai.core.network.dto.ErrorEnvelopeDto
+import com.linguavision.ai.core.network.dto.GeneratedVideoOutputDto
 import com.linguavision.ai.core.network.dto.InspectDownloadRequestDto
 import com.linguavision.ai.core.network.dto.InspectDownloadResponseDto
 import com.linguavision.ai.core.network.dto.JobEstimateResponseDto
@@ -19,9 +20,13 @@ import com.linguavision.ai.core.network.dto.ProfileUpdateRequestDto
 import com.linguavision.ai.core.network.dto.ProjectCreateRequestDto
 import com.linguavision.ai.core.network.dto.ProjectDto
 import com.linguavision.ai.core.network.dto.PromoteDownloadResponseDto
+import com.linguavision.ai.core.network.dto.SignedUrlResponseDto
 import com.linguavision.ai.core.network.dto.StartDownloadRequestDto
 import com.linguavision.ai.core.network.dto.SubscriptionSummaryDto
+import com.linguavision.ai.core.network.dto.SubtitleTrackDto
 import com.linguavision.ai.core.network.dto.UploadCompleteResponseDto
+import com.linguavision.ai.core.network.dto.UploadFromUrlRequestDto
+import com.linguavision.ai.core.network.dto.UploadFromUrlResponseDto
 import com.linguavision.ai.core.network.dto.UploadInitRequestDto
 import com.linguavision.ai.core.network.dto.UploadInitResponseDto
 import com.linguavision.ai.core.network.dto.UploadedVideoDto
@@ -102,6 +107,9 @@ class LinguaVisionRepository @Inject constructor(
     suspend fun completeUpload(uploadId: String): AppResult<UploadCompleteResponseDto> =
         apiCall { api.completeUpload(uploadId) }
 
+    suspend fun uploadFromUrl(request: UploadFromUrlRequestDto): AppResult<UploadFromUrlResponseDto> =
+        apiCall { api.uploadFromUrl(request) }
+
     suspend fun getUpload(uploadId: String): AppResult<UploadedVideoDto> =
         apiCall { api.getUpload(uploadId) }
 
@@ -122,11 +130,38 @@ class LinguaVisionRepository @Inject constructor(
     suspend fun cancelJob(jobId: String): AppResult<JobSummaryItem> =
         apiCall { api.cancelJob(jobId).toDomain() }
 
+    suspend fun retryJob(jobId: String): AppResult<JobSummaryItem> =
+        apiCall { api.retryJob(jobId).toDomain() }
+
+    suspend fun listJobSubtitles(jobId: String): AppResult<List<SubtitleTrackDto>> =
+        apiCall { api.listJobSubtitles(jobId).items }
+
+    suspend fun listOutputVideos(): AppResult<List<GeneratedVideoOutputDto>> =
+        apiCall { api.listOutputVideos().items }
+
+    suspend fun getVideoSignedUrl(
+        videoId: String,
+        disposition: String = "attachment"
+    ): AppResult<SignedUrlResponseDto> = apiCall { api.getVideoSignedUrl(videoId, disposition) }
+
+    suspend fun getSubtitleSignedUrl(
+        subtitleId: String,
+        disposition: String = "attachment"
+    ): AppResult<SignedUrlResponseDto> = apiCall { api.getSubtitleSignedUrl(subtitleId, disposition) }
+
+    suspend fun listAudioExports(): AppResult<List<AudioExportResponseDto>> =
+        apiCall { api.listAudioExports().items }
+
     suspend fun createAudioExport(request: AudioExportCreateDto): AppResult<AudioExportResponseDto> =
         apiCall { api.createAudioExport(request) }
 
     suspend fun getAudioExport(exportId: String): AppResult<AudioExportResponseDto> =
         apiCall { api.getAudioExport(exportId) }
+
+    suspend fun deleteAudioExport(exportId: String): AppResult<Unit> = apiCall {
+        val resp = api.deleteAudioExport(exportId)
+        if (!resp.isSuccessful) throw HttpException(resp)
+    }
 
     suspend fun inspectDownload(platform: String, url: String): AppResult<InspectDownloadResponseDto> =
         apiCall { api.inspectDownload(InspectDownloadRequestDto(platform, url)) }

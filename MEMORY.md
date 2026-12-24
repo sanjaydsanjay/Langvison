@@ -6,7 +6,7 @@
 - **Project Name:** LinguaVision AI
 - **Type:** 100% Native **Android Kotlin** mobile app (`com.linguavision.ai`) + separate Python **FastAPI / Celery / AI** backend
 - **Core Objective:** Multilingual video translation/dubbing (e.g., Hindi → Kannada), independent subtitle generation/translation, video quality conversion (`360p–2160p`), device optimization, audio extraction, and authorized social media video downloading — with backend-configurable Free/Premium plans.
-- **Current Phase:** Phase 0 (Documentation complete; ready for Phase 1 approval)
+- **Current Phase:** Phase 5 code complete (backend API gaps `T4.GAP1`–`T4.GAP5` closed, security & WS canonical states hardened, Android client synced; Docker/WSL live media runtime blocked; AI model integration NOT started)
 
 ## Key Technical & License Decisions
 - **Android Client:** Kotlin 2.x, Gradle Kotlin DSL, Jetpack Compose, Material 3 (Dark Navy + Purple/Cyan gradient), Navigation Compose (type-safe `@Serializable` routes for all 21 screens), ViewModel + `StateFlow`, Coroutines, Hilt, Retrofit/OkHttp + Kotlinx Serialization, Room, DataStore, Keystore-encrypted token store, WorkManager, Media3 ExoPlayer & Transformer, Coil.
@@ -177,6 +177,26 @@ Completed the next vertical slice across both Android Kotlin and Python backend:
   - Connected `AppNavHost.kt` via `hiltViewModel()` to `AuthViewModel` (`Splash` auto-skip when authenticated, real `Login`/`Signup` loading/validation/error/info states + explicit preview bypass), `MainAppViewModel` (`Home`, `History`, Room-backed `Downloads`, `Subscription`, `Profile` w/ real logout), and `ProcessingViewModel` (`ProcessingStatus` live WS/polling badge + cancel + truthful `0%` preview hold).
 - **Documentation & Restrictions Honored:** Updated `README.md` (Windows Android Studio setup, API gaps, WSL/Docker blockers) and `docs/DEVELOPMENT_TASKS.md`. Zero Docker commands run, zero Alembic runs against hosted Supabase, stopped cleanly before AI model integration.
 
+### 2026-12-24 — Phase 5: Backend Gap Closure & Security/WS Hardening (Pre-AI)
+- **API Gaps Closed (`T4.GAP1`–`T4.GAP5`) — Zero Hosted Schema Changes Required:**
+  - `T4.GAP1`: `POST /api/v1/uploads/from-url` in `backend/app/modules/uploads/router.py` (rate-limited, project ownership check, `safe_head_with_redirects`, MIME/size enforcement, filename sanitization, enqueues `ingest_authorized_url_upload_task` on `downloads` queue).
+  - `T4.GAP2`: `POST /api/v1/jobs/{job_id}/retry` in `backend/app/modules/video_jobs/router.py` + `backend/app/modules/video_jobs/retry.py` (`SELECT ... FOR UPDATE` row lock, `failed`/`cancelled` only, max `3` retries, retry history recorded inside `pipeline_options_json`).
+  - `T4.GAP3`: `GET /api/v1/jobs/{job_id}/subtitles` in `backend/app/modules/video_jobs/router.py` (owner-checked, short-lived signed URLs, returns empty list honestly when none exist).
+  - `T4.GAP4`: New `backend/app/modules/outputs/router.py` mounted in `backend/app/main.py` — `GET /api/v1/outputs/videos`, `GET /api/v1/outputs/videos/{video_id}/signed-url`, `GET /api/v1/outputs/subtitles/{subtitle_id}/signed-url`.
+  - `T4.GAP5`: `GET /api/v1/audio-exports` and `DELETE /api/v1/audio-exports/{export_id}` in `backend/app/modules/audio/router.py` (`409` while `processing`, owner-validated storage cleanup via `delete_object`).
+- **Security & WebSocket Hardening:**
+  - `backend/app/core/storage.py`: added `sanitize_filename()`, `validate_storage_key_owner()` (blocks traversal, backslashes, leading `/`, foreign user IDs, `intermediate/`), and bounded `ttl_sec` on `create_presigned_get()`.
+  - `backend/app/core/ssrf.py`: added `safe_stream_get_to_file()` re-validating SSRF on every redirect hop (max 3) with streaming byte cap; wired into both `download_authorized_media_task` and `ingest_authorized_url_upload_task` (`backend/app/workers/tasks.py`, `celery_app.py`).
+  - `backend/app/modules/ws/states.py` + `backend/app/modules/ws/router.py`: emits canonical `state` (`queued | uploading | processing | completed | failed | cancelled`) alongside granular `status`, handles client `ping`/`pong`, zero fake progress.
+- **Android API Compatibility Updated:**
+  - Added matching DTOs (`UploadFromUrlRequestDto`, `UploadFromUrlResponseDto`, `SubtitleTrackDto`, `GeneratedVideoOutputDto`, `SignedUrlResponseDto`) in `ApiDtos.kt`, methods in `ApiService.kt`, and repository calls in `LinguaVisionRepository.kt`.
+  - Remaining minor gaps documented honestly: `DELETE /api/v1/jobs/{job_id}` (doc-only, not invented on Android), `/health/*` & `/capabilities` not yet mapped in Android.
+- **Tests Added & Local Checks Passed:**
+  - `backend/tests/unit/test_phase5_gaps.py` (5 pure stdlib tests for retry policy & canonical WS states).
+  - `backend/tests/unit/test_security_guards.py` (expanded to 5 tests: SSRF private IPs + bad schemes/localhost/creds, path traversal & storage key ownership, upload ext/size/magic bytes, commercial license guard; skipped locally without `fastapi`/`httpx`, run live in CI).
+  - Local verification: `ruff check` → **All checks passed!**; `python -m compileall -q` → **`COMPILEALL_OK`**; `unittest` → **39 discovered: 34 passed locally, 5 skipped (CI deps), 0 failed**.
+
 ## Next Step
-- Commit & push Phase 4 (`supabase/`, `android/`, `README.md`, `docs/DEVELOPMENT_TASKS.md`, `MEMORY.md`) to `origin/main` and verify **ALL 3 GitHub Actions CI jobs** compile the wired Hilt/Retrofit/Supabase app cleanly.
-- Once Windows WSL/Docker is repaired, run live backend runtime verification & close `T4.GAP1`–`T4.GAP5` before starting AI model integration.
+- Commit & push Phase 5 changes (`backend/`, `android/`, `README.md`, `docs/DEVELOPMENT_TASKS.md`, `MEMORY.md`) to `origin/main` and verify **ALL 3 GitHub Actions CI jobs** pass (executes the 5 `test_security_guards.py` tests live + compiles updated Android DTOs/ApiService/Repository).
+- Once Windows WSL/Docker is repaired, run live Docker/Redis/Celery/FFmpeg/WebSocket/ExoPlayer runtime verification against a small authorized test video (do NOT rerun Alembic `0001–0003` against hosted Supabase).
+- Stop after Phase 5 report and wait for explicit user approval before starting AI model integration (Whisper, IndicTrans2, TTS, Demucs, pyannote).

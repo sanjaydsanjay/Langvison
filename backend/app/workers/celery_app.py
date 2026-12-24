@@ -24,6 +24,7 @@ celery_app.conf.update(
         "app.workers.tasks.probe_video_task": {"queue": "media_cpu"},
         "app.workers.tasks.audio_extract_task": {"queue": "media_cpu"},
         "app.workers.tasks.download_authorized_media_task": {"queue": "downloads"},
+        "app.workers.tasks.ingest_authorized_url_upload_task": {"queue": "downloads"},
     },
     beat_schedule={
         "cleanup-orphaned-uploads-hourly": {

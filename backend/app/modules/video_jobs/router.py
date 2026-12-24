@@ -10,10 +10,15 @@ from app.core.config import get_settings
 from app.core.exceptions import AppError, ProviderNotConfiguredError
 from app.core.rate_limit import rate_limit
 from app.core.security import CurrentUserDep
-from app.db.models import UploadedVideo, VideoJob
+from app.core.storage import create_presigned_get, validate_storage_key_owner
+from app.db.models import Subtitle, UploadedVideo, VideoJob
 from app.db.session import DbSessionDep
 from app.modules.users.router import get_active_plan_for_user
 from app.modules.video_jobs.planner import JobPlanRequest, build_execution_plan
+from app.modules.video_jobs.retry import (
+    evaluate_retry_eligibility,
+    record_retry_attempt,
+)
 
 router = APIRouter(prefix="/jobs", tags=["video_jobs"])
 
@@ -321,3 +326,99 @@ async def cancel_job(
         job.completed_at = datetime.now(UTC)
     await db.commit()
     return _serialize_job(job)
+
+
+@router.post("/{job_id}/retry", status_code=status.HTTP_202_ACCEPTED)
+async def retry_job(
+    job_id: UUID,
+    user: CurrentUserDep,
+    db: DbSessionDep,
+    _rl: Annotated[None, Depends(rate_limit("jobs_retry", get_settings().rate_limit_job_rpm))],
+) -> dict:
+    """Retry an eligible failed/cancelled job safely (row-locked to prevent duplicates)."""
+    job = (
+        await db.execute(
+            select(VideoJob)
+            .where(VideoJob.id == job_id, VideoJob.user_id == user.id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if job is None:
+        raise AppError("NOT_FOUND", "Job not found.", status_code=404)
+
+    current_opts = dict(job.pipeline_options_json or {})
+    retry_count = int(current_opts.get("retry_count", 0))
+    allowed, reason = evaluate_retry_eligibility(job.status, retry_count)
+    if not allowed:
+        raise AppError("CONFLICT", reason or "Job is not eligible for retry.", status_code=409)
+
+    updated_opts, new_count = record_retry_attempt(current_opts, job.error_code, job.error_message)
+    job.pipeline_options_json = updated_opts
+    job.status = "queued"
+    job.progress_percent = 0
+    job.current_stage_message = f"Queued (retry {new_count})"
+    job.cancel_requested = False
+    job.error_code = None
+    job.error_message = None
+    job.started_at = None
+    job.completed_at = None
+    await db.commit()
+    await db.refresh(job)
+
+    from app.workers.tasks import run_video_job_task
+
+    task = run_video_job_task.apply_async(args=[str(job.id), str(user.id)], queue=job.queue_name)
+    job.celery_task_id = task.id
+    await db.commit()
+
+    payload = _serialize_job(job)
+    payload["retry_count"] = new_count
+    return payload
+
+
+@router.get("/{job_id}/subtitles")
+async def list_job_subtitles(
+    job_id: UUID,
+    user: CurrentUserDep,
+    db: DbSessionDep,
+) -> dict:
+    """Return generated subtitle tracks for a job owned by the authenticated user."""
+    job = (
+        await db.execute(select(VideoJob).where(VideoJob.id == job_id, VideoJob.user_id == user.id))
+    ).scalar_one_or_none()
+    if job is None:
+        raise AppError("NOT_FOUND", "Job not found.", status_code=404)
+
+    rows = (
+        (
+            await db.execute(
+                select(Subtitle)
+                .where(Subtitle.video_job_id == job.id, Subtitle.user_id == user.id)
+                .order_by(Subtitle.created_at.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    items: list[dict] = []
+    for row in rows:
+        validate_storage_key_owner(row.storage_key, str(user.id))
+        filename = f"subtitles_{row.lang_code}_{str(row.id)[:8]}.{row.format}"
+        signed_url, expires_at = create_presigned_get(row.storage_key, filename, "attachment")
+        items.append(
+            {
+                "id": str(row.id),
+                "video_job_id": str(row.video_job_id),
+                "lang_code": row.lang_code,
+                "format": row.format,
+                "is_original_lang": row.is_original_lang,
+                "embed_mode": row.embed_mode,
+                "file_size_bytes": row.file_size_bytes,
+                "cue_count": row.cue_count,
+                "style_config_json": row.style_config_json,
+                "download_url": signed_url,
+                "expires_at": expires_at.isoformat(),
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+            }
+        )
+    return {"items": items, "next_cursor": None, "has_more": False}

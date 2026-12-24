@@ -1,7 +1,7 @@
 # LinguaVision AI — Phase-Wise Development Tasks
 
 **Document Version:** 1.0.0  
-**Last Updated:** 2026-12-23  
+**Last Updated:** 2026-12-24  
 **Legend:** `[ ]` Not started · `[/]` In progress · `[x]` Completed · **Deps:** task IDs that must finish first
 
 ---
@@ -62,12 +62,13 @@
 - [x] **T2.11** Implement `JobWebSocketClient` (first-frame JWT auth over WSS). *(Deps: T2.5)*
 - [x] **T2.12** Upgrade `VideoPreviewScreen` with real Media3 `ExoPlayer` + `PlayerView` (`AndroidView` + `DisposableEffect`), wire `ProcessingStatusScreen` to `ProcessingViewModel` (WebSocket reconnect + 3s REST polling fallback, cancel action, honest 0% in preview mode), plus `DtoMappersTest.kt` & `SupabaseAuthParserTest.kt`. *(Deps: T2.6, T2.10, T2.11)*
 
-### Phase 4 Backend API Gaps (Documented — Do Not Invent on Android)
-- [ ] **T4.GAP1** `POST /api/v1/uploads/from-url`
-- [ ] **T4.GAP2** `POST /api/v1/jobs/{job_id}/retry`
-- [ ] **T4.GAP3** `GET /api/v1/jobs/{job_id}/subtitles`
-- [ ] **T4.GAP4** `GET /api/v1/outputs/videos`, `GET /api/v1/outputs/videos/{id}/signed-url`, `GET /api/v1/outputs/subtitles/{id}/signed-url`
-- [ ] **T4.GAP5** `GET /api/v1/audio-exports`, `DELETE /api/v1/audio-exports/{export_id}`
+### Phase 5 Backend API Gaps Closed (Code Complete & Unit-Tested — Live Docker Runtime Blocked)
+- [x] **T4.GAP1** `POST /api/v1/uploads/from-url` *(SSRF + redirect + MIME/size guards + `ingest_authorized_url_upload_task` on `downloads` queue; matched in Android `ApiService.kt`)*
+- [x] **T4.GAP2** `POST /api/v1/jobs/{job_id}/retry` *(row-locked `SELECT ... FOR UPDATE`, retry cap `3`, history stored in `pipeline_options_json`; matched in Android `ApiService.kt`)*
+- [x] **T4.GAP3** `GET /api/v1/jobs/{job_id}/subtitles` *(owner-checked, short-lived signed URLs; matched in Android `ApiService.kt`)*
+- [x] **T4.GAP4** `GET /api/v1/outputs/videos`, `GET /api/v1/outputs/videos/{id}/signed-url`, `GET /api/v1/outputs/subtitles/{id}/signed-url` *(new `modules/outputs/router.py`; matched in Android `ApiService.kt`)*
+- [x] **T4.GAP5** `GET /api/v1/audio-exports`, `DELETE /api/v1/audio-exports/{export_id}` *(`409` while `processing`, owner-validated storage cleanup; matched in Android `ApiService.kt`)*
+- [ ] **T4.GAP6** Remaining minor contract gap: `DELETE /api/v1/jobs/{job_id}` (doc-planned in `API_DOCUMENTATION.md`, not yet implemented in FastAPI or Android) + optional Android mapping for `/health/*` & `/capabilities`.
 - [ ] **T2.13** Wire Screen 17 (`Audio Extraction` — original audio) & Screen 18 (`Social Media Downloader`). *(Deps: T2.7, T2.8)*
 - [ ] **T2.14** Verify real end-to-end upload → `480p` conversion (`-c:a copy`) → live WS progress → ExoPlayer preview → local MediaStore download; update `MEMORY.md`. *(Deps: T2.12, T2.13)*
 

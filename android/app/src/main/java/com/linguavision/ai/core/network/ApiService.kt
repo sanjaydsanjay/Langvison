@@ -4,6 +4,7 @@ import com.linguavision.ai.core.network.dto.AudioExportCreateDto
 import com.linguavision.ai.core.network.dto.AudioExportResponseDto
 import com.linguavision.ai.core.network.dto.CreateJobRequestDto
 import com.linguavision.ai.core.network.dto.DownloadJobDto
+import com.linguavision.ai.core.network.dto.GeneratedVideoOutputDto
 import com.linguavision.ai.core.network.dto.InspectDownloadRequestDto
 import com.linguavision.ai.core.network.dto.InspectDownloadResponseDto
 import com.linguavision.ai.core.network.dto.ItemsWrapperDto
@@ -17,10 +18,14 @@ import com.linguavision.ai.core.network.dto.ProjectCreateRequestDto
 import com.linguavision.ai.core.network.dto.ProjectDto
 import com.linguavision.ai.core.network.dto.ProjectUpdateRequestDto
 import com.linguavision.ai.core.network.dto.PromoteDownloadResponseDto
+import com.linguavision.ai.core.network.dto.SignedUrlResponseDto
 import com.linguavision.ai.core.network.dto.StartDownloadRequestDto
 import com.linguavision.ai.core.network.dto.StatusOnlyDto
 import com.linguavision.ai.core.network.dto.SubscriptionSummaryDto
+import com.linguavision.ai.core.network.dto.SubtitleTrackDto
 import com.linguavision.ai.core.network.dto.UploadCompleteResponseDto
+import com.linguavision.ai.core.network.dto.UploadFromUrlRequestDto
+import com.linguavision.ai.core.network.dto.UploadFromUrlResponseDto
 import com.linguavision.ai.core.network.dto.UploadInitRequestDto
 import com.linguavision.ai.core.network.dto.UploadInitResponseDto
 import com.linguavision.ai.core.network.dto.UploadedVideoDto
@@ -93,6 +98,9 @@ interface ApiService {
     @POST("uploads/{uploadId}/complete")
     suspend fun completeUpload(@Path("uploadId") uploadId: String): UploadCompleteResponseDto
 
+    @POST("uploads/from-url")
+    suspend fun uploadFromUrl(@Body request: UploadFromUrlRequestDto): UploadFromUrlResponseDto
+
     @GET("uploads/{uploadId}")
     suspend fun getUpload(@Path("uploadId") uploadId: String): UploadedVideoDto
 
@@ -121,12 +129,40 @@ interface ApiService {
     @POST("jobs/{jobId}/cancel")
     suspend fun cancelJob(@Path("jobId") jobId: String): VideoJobDto
 
+    @POST("jobs/{jobId}/retry")
+    suspend fun retryJob(@Path("jobId") jobId: String): VideoJobDto
+
+    @GET("jobs/{jobId}/subtitles")
+    suspend fun listJobSubtitles(@Path("jobId") jobId: String): ItemsWrapperDto<SubtitleTrackDto>
+
+    // Generated Outputs & Short-Lived Signed URLs
+    @GET("outputs/videos")
+    suspend fun listOutputVideos(@Query("limit") limit: Int = 20): ItemsWrapperDto<GeneratedVideoOutputDto>
+
+    @GET("outputs/videos/{videoId}/signed-url")
+    suspend fun getVideoSignedUrl(
+        @Path("videoId") videoId: String,
+        @Query("disposition") disposition: String = "attachment"
+    ): SignedUrlResponseDto
+
+    @GET("outputs/subtitles/{subtitleId}/signed-url")
+    suspend fun getSubtitleSignedUrl(
+        @Path("subtitleId") subtitleId: String,
+        @Query("disposition") disposition: String = "attachment"
+    ): SignedUrlResponseDto
+
     // Audio Exports
+    @GET("audio-exports")
+    suspend fun listAudioExports(@Query("limit") limit: Int = 20): ItemsWrapperDto<AudioExportResponseDto>
+
     @POST("audio-exports")
     suspend fun createAudioExport(@Body request: AudioExportCreateDto): AudioExportResponseDto
 
     @GET("audio-exports/{exportId}")
     suspend fun getAudioExport(@Path("exportId") exportId: String): AudioExportResponseDto
+
+    @DELETE("audio-exports/{exportId}")
+    suspend fun deleteAudioExport(@Path("exportId") exportId: String): Response<Unit>
 
     // Authorized Social / Direct Downloads
     @POST("downloads/inspect")

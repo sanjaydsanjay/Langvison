@@ -2,12 +2,12 @@
 
 AI-powered multilingual video translation, dubbing, subtitle generation, video quality conversion, device optimization, audio extraction, and authorized media downloading — built as a **100% native Android Kotlin application** (`Jetpack Compose` + `Material 3`) with a **hosted Supabase backend** (Auth, PostgreSQL/RLS, private Storage, Realtime) and a modular **Python FastAPI + Celery + AI** media backend.
 
-## Project Status (Phase 4 Complete — Pre-AI Runtime)
+## Project Status (Phase 5 Code Complete — Pre-AI Runtime, Docker/WSL Blocked)
 
-- **Android Kotlin App (`android/`):** All 21 Material 3 screens built & wired to Hilt ViewModels (`AuthViewModel`, `MainAppViewModel`, `WorkflowViewModel`, `ProcessingViewModel`), `SupabaseAuthClient` (live hosted Auth + Keystore AES-256-GCM + single-flight `TokenAuthenticator`), Retrofit `ApiService` (exact implemented FastAPI routes), Room offline cache, WorkManager streaming upload/download, `JobWebSocketClient`, and Media3 `ExoPlayer` preview.
+- **Android Kotlin App (`android/`):** All 21 Material 3 screens built & wired to Hilt ViewModels (`AuthViewModel`, `MainAppViewModel`, `WorkflowViewModel`, `ProcessingViewModel`), `SupabaseAuthClient` (live hosted Auth + Keystore AES-256-GCM + single-flight `TokenAuthenticator`), Retrofit `ApiService` (exact implemented FastAPI routes including `T4.GAP1`–`T4.GAP5`), Room offline cache, WorkManager streaming upload/download, `JobWebSocketClient`, and Media3 `ExoPlayer` preview.
 - **Hosted Supabase (`yhszhwmihfjfoprzlkrd`):** Connected & migrated via `supabase/migrations/20261223141058_linguavision_initial_schema.sql` — 13/13 tables with RLS enabled, `free`/`premium` plan configs, 8 Indic/EN languages, `linguavision-private` bucket, signup trigger, and Realtime (`video_jobs`, `download_jobs`). **Source of truth for hosted DB is `supabase/migrations/`** (do not re-run Alembic `0001–0003` over it).
-- **Python Backend (`backend/`):** Modular FastAPI + Celery + FFmpeg/FFprobe + SSRF/magic-byte guards + Phase 3 conditional 10-stage DAG orchestrator (linted with Ruff, 32 unit tests). **Live Docker/WSL runtime is currently blocked** while Windows WSL/Docker is being repaired.
-- **GitHub Actions CI (`.github/workflows/ci.yml`):** Verified green across Backend (`ruff`, `compileall`, `unittest`, FastAPI import), Android (`JDK 17`, `Gradle 8.10.2`, unit tests + debug APK upload), and Secret Hygiene scan.
+- **Python Backend (`backend/`):** Modular FastAPI + Celery + FFmpeg/FFprobe + hardened SSRF/redirect/path-traversal/storage-owner/retry guards + canonical WebSocket states (`queued | uploading | processing | completed | failed | cancelled`, zero fake progress) + `T4.GAP1`–`T4.GAP5` closed (`uploads/from-url`, `jobs/{id}/retry`, `jobs/{id}/subtitles`, `outputs/*`, `audio-exports` list/delete). **Live Docker/WSL runtime is currently blocked** while Windows WSL/Docker is being repaired.
+- **GitHub Actions CI (`.github/workflows/ci.yml`):** Automated Backend (`ruff`, `compileall`, `unittest`, FastAPI import), Android (`JDK 17`, `Gradle 8.10.2`, unit tests + debug APK upload), and Secret Hygiene scan.
 
 ## Documentation Index
 
@@ -44,17 +44,21 @@ Fill in your private values locally in `.env` (gitignored):
 - `[YOUR-DATABASE-PASSWORD]` in `DATABASE_URL` / `DATABASE_SYNC_URL`: Supabase Dashboard → Database Settings (uses Session Pooler for IPv4 networks)
 - *(Optional)* `S3_ACCESS_KEY` / `S3_SECRET_KEY`: Storage Settings → S3 Access Keys
 
-## Backend Requirements Not Yet Implemented (Tracked vs `docs/API_DOCUMENTATION.md`)
+## API Contract Status (`docs/API_DOCUMENTATION.md`)
 
-Android `ApiService.kt` intentionally maps **only** implemented FastAPI endpoints. Remaining doc-planned routes needed before full feature parity:
-- `POST /api/v1/uploads/from-url`
-- `POST /api/v1/jobs/{job_id}/retry`
-- `GET /api/v1/jobs/{job_id}/subtitles`
-- `GET /api/v1/outputs/videos`, `GET /api/v1/outputs/videos/{id}/signed-url`, `GET /api/v1/outputs/subtitles/{id}/signed-url`
-- `GET /api/v1/audio-exports`, `DELETE /api/v1/audio-exports/{export_id}`
+Android `ApiService.kt` intentionally maps **only** implemented FastAPI endpoints.
+- **Closed in Phase 5 (`T4.GAP1`–`T4.GAP5`) and matched in Android `ApiService.kt`, `ApiDtos.kt`, and `LinguaVisionRepository.kt`:**
+  - `POST /api/v1/uploads/from-url` (SSRF + redirect + MIME/size guards + async `downloads` worker)
+  - `POST /api/v1/jobs/{job_id}/retry` (row-locked `SELECT ... FOR UPDATE`, retry cap `3`, history in `pipeline_options_json`)
+  - `GET /api/v1/jobs/{job_id}/subtitles` (owner-checked, short-lived signed URLs)
+  - `GET /api/v1/outputs/videos`, `GET /api/v1/outputs/videos/{id}/signed-url`, `GET /api/v1/outputs/subtitles/{id}/signed-url`
+  - `GET /api/v1/audio-exports`, `DELETE /api/v1/audio-exports/{export_id}` (`409` while `processing`, owner-validated storage cleanup)
+- **Remaining Minor Contract Gaps:**
+  - `DELETE /api/v1/jobs/{job_id}` is listed in `docs/API_DOCUMENTATION.md` but not yet implemented in FastAPI (intentionally omitted from Android `ApiService.kt`).
+  - `GET /api/v1/health/live`, `GET /api/v1/health/ready`, and `GET /api/v1/capabilities` exist on FastAPI but are not yet wired in Android `ApiService.kt`.
 
 ## Remaining Blockers (WSL / Docker & Local Toolchains)
 
 - **Windows WSL / Docker repair:** Backend runtime stack (`redis`, `api`, `worker-media`, `worker-downloads`, `beat`), FFmpeg transcoding, live WebSocket streaming, and backend integration tests cannot run locally until Docker is ready.
 - **Android Studio / JDK / SDK:** Not installed on this machine locally — Debug APK and unit tests are currently verified on **GitHub Actions CI**.
-- **Phase 5 (AI Models):** Live `faster-whisper`, `IndicTrans2`, `Indic Parler-TTS`, `Demucs`, and `pyannote.audio` inference remain intentionally unstarted until core backend runtime verification finishes.
+- **AI Model Integration (Phase 6):** Live `faster-whisper`, `IndicTrans2`, `Indic Parler-TTS`, `Demucs`, and `pyannote.audio` inference remain intentionally unstarted until user approval after core backend runtime verification.

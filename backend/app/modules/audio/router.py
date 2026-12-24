@@ -1,13 +1,17 @@
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.core.exceptions import AppError, ProviderNotConfiguredError
 from app.core.security import CurrentUserDep
-from app.core.storage import create_presigned_get
+from app.core.storage import (
+    create_presigned_get,
+    delete_object,
+    validate_storage_key_owner,
+)
 from app.db.models import AudioExport, UploadedVideo
 from app.db.session import DbSessionDep
 from app.modules.users.router import get_active_plan_for_user
@@ -84,6 +88,45 @@ async def create_audio_export(
     }
 
 
+@router.get("")
+async def list_audio_exports(
+    user: CurrentUserDep,
+    db: DbSessionDep,
+    limit: int = Query(default=20, ge=1, le=100),
+) -> dict:
+    rows = (
+        (
+            await db.execute(
+                select(AudioExport)
+                .where(AudioExport.user_id == user.id)
+                .order_by(AudioExport.created_at.desc())
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    items: list[dict] = []
+    for row in rows:
+        download_url = None
+        if row.status == "completed":
+            validate_storage_key_owner(row.storage_key, str(user.id))
+            download_url, _ = create_presigned_get(
+                row.storage_key, f"audio_{str(row.id)[:8]}.{row.format}", "attachment"
+            )
+        items.append(
+            {
+                "export_id": str(row.id),
+                "status": row.status,
+                "format": row.format,
+                "track_type": row.track_type,
+                "download_url": download_url,
+                "error_message": row.error_message,
+            }
+        )
+    return {"items": items, "next_cursor": None, "has_more": False}
+
+
 @router.get("/{export_id}")
 async def get_audio_export(
     export_id: UUID,
@@ -99,6 +142,7 @@ async def get_audio_export(
         raise AppError("NOT_FOUND", "Audio export not found.", status_code=404)
     download_url = None
     if row.status == "completed":
+        validate_storage_key_owner(row.storage_key, str(user.id))
         download_url, _ = create_presigned_get(row.storage_key, f"audio.{row.format}", "attachment")
     return {
         "export_id": str(row.id),
@@ -108,3 +152,26 @@ async def get_audio_export(
         "download_url": download_url,
         "error_message": row.error_message,
     }
+
+
+@router.delete("/{export_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_audio_export(
+    export_id: UUID,
+    user: CurrentUserDep,
+    db: DbSessionDep,
+) -> None:
+    row = (
+        await db.execute(
+            select(AudioExport).where(AudioExport.id == export_id, AudioExport.user_id == user.id)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise AppError("NOT_FOUND", "Audio export not found.", status_code=404)
+    if row.status == "processing":
+        raise AppError(
+            "CONFLICT", "Cannot delete an audio export while it is processing.", status_code=409
+        )
+    validate_storage_key_owner(row.storage_key, str(user.id))
+    delete_object(row.storage_key)
+    await db.delete(row)
+    await db.commit()
